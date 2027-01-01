@@ -17,6 +17,11 @@ import java.util.concurrent.TimeUnit
  */
 object NtfyClient {
     private const val BASE = "https://ntfy.sh"
+
+    /** Canlı PWA paneli (GitHub Pages). Konu bağlantıda #t=<konu> olarak gider; panel açılınca kendiliğinden bağlanır. */
+    const val PANEL_BASE = "https://onur2x.github.io/nobetci2/"
+
+    fun panelUrl(topic: String): String = PANEL_BASE + "#t=" + topic
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
@@ -38,6 +43,8 @@ object NtfyClient {
                 put("priority", priority)
                 put("tags", JSONArray(tags))
                 put("cache", "yes")
+                // Bildirime dokununca telefon tarayıcısında canlı panel açılır (konu gömülü).
+                put("click", panelUrl(topic))
             }
             val request = Request.Builder()
                 .url(BASE)
@@ -68,6 +75,7 @@ object NtfyClient {
                 .header("Priority", priority.toString())
                 .header("Tags", tags.joinToString(","))
                 .header("Cache", "no")
+                .header("Click", panelUrl(topic))
                 .build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) error("ntfy HTTP ${response.code}")

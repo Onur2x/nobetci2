@@ -199,7 +199,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="Telefonundaki ntfy uygulamasında bu konuya abone ol. Nöbet sırasında uyarılar buraya düşer. Canlı panel (PWA) için aşağıdaki bağlantıyı telefon tarayıcısında aç." />
+                    android:text="Telefonundaki ntfy uygulamasında bu konuya abone ol. Nöbet uyarıları buraya düşer; bir bildirime dokununca canlı panel (PWA) konuyla birlikte kendiliğinden açılır. Aşağıdaki buton da tarayıcıyı doğrudan konu gömülü bağlantıyla açar." />
 
                 <TextView
                     android:id="@+id/tvTopic"
@@ -261,7 +261,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="PWA panel bağlantısını kopyala"
+                    android:text="Canlı paneli aç (PWA)"
                     app:cornerRadius="14dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -553,7 +553,7 @@
                         style="@style/Widget.Nobetci.Body"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="v0.5.0" />
+                        android:text="v0.6.1" />
                 </LinearLayout>
 
                 <TextView

@@ -2,7 +2,7 @@
 
 BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve telefonda **PWA** kontrol/uyarı paneli.
 
-> Durum: erken sürüm (`0.6.0`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, **TFLite kişi algılama + yakınlık tetiği**, çoklu kamera 360° taraması, **olay klibi (ön 15 sn + sonra 30 sn, 1 fps kare dizisi)**, 2x2 360° mozaik fotoğraf, SD kart yönetimi, **ekran kapanınca otomatik nöbet + yerel alarm (20 sn ses + titreşim + "Alarmı sustur")**, 15 dakikalık bekçi alarmı, BYD araç sinyali yoklaması, uygulama içi otomatik güncelleme ve **sunucusuz canlı PWA paneli** (GitHub Pages) içerir.
+> Durum: erken sürüm (`0.6.1`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, **TFLite kişi algılama + yakınlık tetiği**, çoklu kamera 360° taraması, **olay klibi (ön 15 sn + sonra 30 sn, 1 fps kare dizisi)**, 2x2 360° mozaik fotoğraf, SD kart yönetimi, **ekran kapanınca otomatik nöbet + yerel alarm (20 sn ses + titreşim + "Alarmı sustur")**, 15 dakikalık bekçi alarmı, BYD araç sinyali yoklaması, uygulama içi otomatik güncelleme ve **sunucusuz canlı PWA paneli** (GitHub Pages) içerir.
 
 ## Yol haritası
 
@@ -13,15 +13,16 @@ BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve
 | **0.3** | TFLite (EfficientDet-Lite0) kişi algılama, kutu boyutuna göre yakınlık eşiği (%4/%8/%15), kişi tetiği; kamera seçiciyle araçtaki diğer kamera kimliklerini deneme |
 | **0.4** | Çoklu kamera 360° taraması (seçilen kameralar sırayla ~2 sn), olay klibi (ön 15 sn + sonra 30 sn, 1 fps JPEG kare dizisi + clip.json), 2x2 mozaik uyarı fotoğrafı, SD kart yönetimi (en yeni 100 klip / 300 JPEG tutulur, eskiler silinir), APK arm64-v8a ile küçültüldü |
 | **0.5** | Otomatik nöbet: ekran kapanınca (araç kapanıp kilitlenince) bekleme süresi sonunda nöbet kendiliğinden başlar, ekran yanınca (araç açılınca) otomatik başlamış nöbet biter; hafif gözcü servisi (`AutoGuardService`), açılışta/alarmda geri gelme, 15 dakikalık `AlarmManager` bekçisi; yerel alarm (20 sn alarm sesi + titreşim, bildirimden "Alarmı sustur"); BYD araç sinyali yoklaması (erişim varsa sonraki sürümde kapı kilidi/kontak sinyalleri) |
-| **0.6 (bu sürüm)** | **Sunucusuz PWA paneli** (GitHub Pages, `pwa/`): telefon tarayıcısında/ana ekranda açılır, ntfy konusuna WebSocket ile abone olur, açıkken canlı uyarı + fotoğraf/360° mozaik gösterir, nöbet durumunu (başladı / 30 dk'lık kalp atışı / bitti) gösterir. Uygulama nöbet başlarken, bitince ve 30 dakikada bir ntfy'ye kısa durum mesajı yollar; "PWA panel bağlantısını kopyala" butonu konu gömülü bağlantıyı panoya kopyalar. |
+| **0.6** | **Sunucusuz PWA paneli** (GitHub Pages, `pwa/`): telefon tarayıcısında/ana ekranda açılır, ntfy konusuna WebSocket ile abone olur, açıkken canlı uyarı + fotoğraf/360° mozaik gösterir, nöbet durumunu (başladı / 30 dk'lık kalp atışı / bitti) gösterir. Uygulama nöbet başlarken, bitince ve 30 dakikada bir ntfy'ye kısa durum mesajı yollar. |
+| **0.6.1 (bu sürüm)** | **Panele tek dokunuş:** Uyarı Kanalı'ndaki "Canlı paneli aç (PWA)" butonu tarayıcıyı konu gömülü bağlantıyla açar. ntfy'ye giden tüm mesajlarda (uyarı, durum, test) `Click` alanı panel bağlantısıdır; telefonda bildirime dokununca panel açılır ve konu otomatik bağlanır; panel konuyu hatırlar. |
 | **1.0** | VPS + tam PWA: uzaktan klip izleme, canlı yayın, Web Push |
 
 ### PWA paneli (sunucusuz)
 
 Adres: **https://onur2x.github.io/nobetci2/**
 
-1. Araçtaki uygulamada **Uyarı Kanalı → PWA panel bağlantısını kopyala**'ya bas (bağlantıda konu `#t=<konu>` olarak gömülüdür).
-2. Telefonun tarayıcısında (Chrome) bağlantıyı aç; panel açılır ve ntfy konusuna bağlanır. Yalnızca konu adını da yapıştırabilirsin.
+1. Telefonda ntfy uygulamasında konuya abone ol (aşağıdaki kurulum adımları). Nöbetten gelen herhangi bir bildirime dokunduğunda telefon tarayıcısı konu gömülü bağlantıyı (`#t=<konu>`) açar, panel kendiliğinden bağlanır ve konuyu hatırlar; sonraki açılışlarda adres çubuğundan düz `https://onur2x.github.io/nobetci2/` açman yeterlidir.
+2. Araçtaki uygulamada **Uyarı Kanalı → Canlı paneli aç (PWA)** da tarayıcıyı aynı bağlantıyla açar (bağlantı panoya da kopyalanır). Konuyu elle yazman gerekmez.
 3. Tarayıcı menüsü → **Ana ekrana ekle** ile uygulama gibi kur.
 4. Panel açıkken uyarılar canlı düşer (ses + titreşim + fotoğraf; görsele dokununca tam boy açılır). Nöbet durumu: "Nöbet aktif" (son sinyal zamanı), "Nöbet bitti" ya da 75 dk sinyal gelmezse "Durum belirsiz".
 5. Panel kapalıyken bildirim gelmez; arka plan bildirimi için ntfy uygulamasında aynı konuya abone ol. ntfy görselleri yaklaşık 3 saat saklar; kalıcı kayıt araçtaki SD karttadır.
