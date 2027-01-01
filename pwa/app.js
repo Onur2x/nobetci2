@@ -225,7 +225,8 @@
     var t = Number(m.time) || Math.floor(Date.now() / 1000);
 
     if (kind === 'test') {
-      if (live) finishLiveTest(true, m, '');
+      var pt = state.pendingTest;
+      if (live && pt && (!pt.nonce || String(m.message || '').indexOf(pt.nonce) >= 0)) finishLiveTest(true, m, '');
     }
 
     if (kind === 'start' || kind === 'beat' || kind === 'alert') {
@@ -393,7 +394,6 @@
   function finishLiveTest(ok, m, fallbackId) {
     var p = state.pendingTest;
     if (!p) return;
-    if (m && m.id && p.id && m.id !== p.id) return;
     clearTimeout(p.timer);
     state.pendingTest = null;
     var ms = Math.round((window.performance && performance.now ? performance.now() : Date.now()) - p.sentAt);
@@ -418,7 +418,8 @@
     }
     if (state.pendingTest) return;
     var sentAt = window.performance && performance.now ? performance.now() : Date.now();
-    var pending = { id: '', topic: state.topic, sentAt: sentAt, timer: null };
+    var nonce = Math.random().toString(36).slice(2, 10);
+    var pending = { nonce: nonce, topic: state.topic, sentAt: sentAt, timer: null };
     state.pendingTest = pending;
     els.btnTest.disabled = true;
     els.btnTest.textContent = 'Test ediliyor…';
@@ -427,27 +428,17 @@
       if (state.pendingTest === pending) finishLiveTest(false, null, '');
     }, 10000);
 
-    fetch(NTFY, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        topic: state.topic,
-        title: 'Nobetci: Panel testi',
-        message: 'Panel canlilik testi',
-        priority: 2,
-        tags: ['shield'],
-        cache: 'no'
-      })
-    }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
-    }).then(function (j) {
-      if (state.pendingTest !== pending) return;
-      pending.id = (j && j.id) || '';
-    }).catch(function (e) {
-      if (state.pendingTest === pending) finishLiveTest(false, null, '');
-      setTestResult('Test mesajı gönderilemedi (' + ((e && e.message) || 'ağ hatası') + '). İnternetini kontrol et.');
-    });
+    // ntfy.sh tarayıcı kaynaklı POST/PUT isteklerini engeller (Origin/Referer başlığı);
+    // bu yüzden yayın, başlık göndermeyen düz bir GET ile yapılır (yanıt okunmaz, nonce ile eşlenir).
+    var url = NTFY + '/' + encodeURIComponent(state.topic) + '/publish' +
+      '?message=' + encodeURIComponent('Panel canli test ' + nonce) + // nonce eşleşmesi için
+      '&title=' + encodeURIComponent('Nobetci: Panel testi') +
+      '&priority=2&tags=shield&cache=no';
+    fetch(url, { method: 'GET', mode: 'no-cors', cache: 'no-store', referrerPolicy: 'no-referrer', credentials: 'omit' })
+      .catch(function (e) {
+        if (state.pendingTest === pending) finishLiveTest(false, null, '');
+        setTestResult('Test mesajı gönderilemedi (' + ((e && e.message) || 'ağ hatası') + '). İnternetini kontrol et.');
+      });
   }
 
   // ----- olaylar -----
