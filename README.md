@@ -16,9 +16,14 @@ BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve
 
 ## Kurulum
 
-1. GitHub deposunun **Actions** sekmesinde son başarılı "Android APK" çalışmasını aç.
-2. **Artifacts** altından `nobetci-debug-apk` dosyasını indir, zip'ten `app-debug.apk` çıkar.
-3. APK'yı Android cihaza (araç ünitesi veya test telefonu) kur; bilinmeyen kaynaklardan kurulum izni gerekir.
+En kolay yol: [son sürüm APK'yı indir](https://github.com/Onur2x/nobetci2/releases/latest/download/app-debug.apk).
+
+Her push'ta GitHub Actions APK üretir ve bir sürüme ekler:
+
+- **Releases** sayfası: https://github.com/Onur2x/nobetci2/releases
+- **Actions** artefaktı: son "Android APK" çalışması → `nobetci-debug-apk`
+
+İndirdiğin `app-debug.apk` dosyasını Android cihaza (araç ünitesi veya test telefonu) kur; bilinmeyen kaynaklardan kurulum izni gerekir.
 
 ## Kullanım
 
