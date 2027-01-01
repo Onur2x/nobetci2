@@ -229,7 +229,8 @@ class MainActivity : AppCompatActivity() {
                 }
             } else {
                 stopService(Intent(this, AutoGuardService::class.java))
-                if (Prefs.guardSource(this) == Prefs.SOURCE_AUTO && GuardService.isRunning) {
+                // Elle başlatılmış nöbet sürüyorsa dokunma; otomatik/beklemedeki nöbet servisini durdur.
+                if (Prefs.guardSource(this) != Prefs.SOURCE_MANUAL && GuardService.isRunning) {
                     Prefs.setGuardEnabled(this, false)
                     Prefs.setGuardSource(this, "")
                     stopService(Intent(this, GuardService::class.java))

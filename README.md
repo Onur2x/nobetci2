@@ -2,7 +2,7 @@
 
 BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve telefonda **PWA** kontrol/uyarı paneli.
 
-> Durum: erken sürüm (`0.6.2`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, **TFLite kişi algılama + yakınlık tetiği**, çoklu kamera 360° taraması, **olay klibi (ön 15 sn + sonra 30 sn, 1 fps kare dizisi)**, 2x2 360° mozaik fotoğraf, SD kart yönetimi, **ekran kapanınca otomatik nöbet + yerel alarm (20 sn ses + titreşim + "Alarmı sustur")**, 15 dakikalık bekçi alarmı, BYD araç sinyali yoklaması, uygulama içi otomatik güncelleme ve **sunucusuz canlı PWA paneli** (GitHub Pages) içerir.
+> Durum: erken sürüm (`0.6.3`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, **TFLite kişi algılama + yakınlık tetiği**, çoklu kamera 360° taraması, **olay klibi (ön 15 sn + sonra 30 sn, 1 fps kare dizisi)**, 2x2 360° mozaik fotoğraf, SD kart yönetimi, **ekran kapanınca otomatik nöbet + yerel alarm (20 sn ses + titreşim + "Alarmı sustur")**, 15 dakikalık bekçi alarmı, BYD araç sinyali yoklaması, uygulama içi otomatik güncelleme ve **sunucusuz canlı PWA paneli** (GitHub Pages) içerir.
 
 ## Yol haritası
 
@@ -15,7 +15,8 @@ BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve
 | **0.5** | Otomatik nöbet: ekran kapanınca (araç kapanıp kilitlenince) bekleme süresi sonunda nöbet kendiliğinden başlar, ekran yanınca (araç açılınca) otomatik başlamış nöbet biter; hafif gözcü servisi (`AutoGuardService`), açılışta/alarmda geri gelme, 15 dakikalık `AlarmManager` bekçisi; yerel alarm (20 sn alarm sesi + titreşim, bildirimden "Alarmı sustur"); BYD araç sinyali yoklaması (erişim varsa sonraki sürümde kapı kilidi/kontak sinyalleri) |
 | **0.6** | **Sunucusuz PWA paneli** (GitHub Pages, `pwa/`): telefon tarayıcısında/ana ekranda açılır, ntfy konusuna WebSocket ile abone olur, açıkken canlı uyarı + fotoğraf/360° mozaik gösterir, nöbet durumunu (başladı / 30 dk'lık kalp atışı / bitti) gösterir. Uygulama nöbet başlarken, bitince ve 30 dakikada bir ntfy'ye kısa durum mesajı yollar. |
 | **0.6.1** | **Panele tek dokunuş:** Uyarı Kanalı'ndaki "Canlı paneli aç (PWA)" butonu tarayıcıyı konu gömülü bağlantıyla açar. ntfy'ye giden tüm mesajlarda (uyarı, durum, test) `Click` alanı panel bağlantısıdır; telefonda bildirime dokununca panel açılır ve konu otomatik bağlanır; panel konuyu hatırlar. |
-| **0.6.2 (bu sürüm)** | **Güncelleme düzeltmesi:** Önbellekte kalan eski APK artık asla kurulmaz. İndirilen dosyanın sürüm kodu (build) GitHub'daki en son sürümle karşılaştırılır; yalnızca tam o build'e ait APK yeniden kullanılır, aksi hâlde en son sürüm baştan indirilir ve indirilen dosyanın build'i doğrulanır. |
+| **0.6.2** | **Güncelleme düzeltmesi:** Önbellekte kalan eski APK artık asla kurulmaz. İndirilen dosyanın sürüm kodu (build) GitHub'daki en son sürümle karşılaştırılır; yalnızca tam o build'e ait APK yeniden kullanılır, aksi hâlde en son sürüm baştan indirilir ve indirilen dosyanın build'i doğrulanır. |
+| **0.6.3 (bu sürüm)** | **Ekran kapalıyken otomatik nöbet çökme düzeltmesi (Android 12+)**: Otomatik Nöbet açılırken nöbet servisi uygulama ön plandayken kamera ön plan türüyle *bekleme modunda* başlatılır; ekran kapanınca yalnızca "başla" komutu gider, arka plandan yeni kamera türlü servis başlatılmaz (Android 12+ bunu reddeder ve uygulama çökerdi). Servis uygun türü alamazsa dataSync ile devam eder, çökmez ve olaylara nedenini yazar. Yakalanmamış çökmeler "Son Olaylar"a `ÇÖKME: ...` satırı olarak eklenir. Telefonlarda ekran kapalıyken kamera erişimi sistem tarafından kısıtlanabilir; asıl hedef araç ünitesidir. |
 | **1.0** | VPS + tam PWA: uzaktan klip izleme, canlı yayın, Web Push |
 
 ### PWA paneli (sunucusuz)

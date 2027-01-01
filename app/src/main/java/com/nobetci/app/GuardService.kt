@@ -61,6 +61,8 @@ class GuardService : Service(), LifecycleOwner {
         private const val TAG = "GuardService"
         const val ACTION_START = "com.nobetci.app.action.START"
         const val ACTION_START_AUTO = "com.nobetci.app.action.START_AUTO"
+        /** Otomatik nöbet açıkken servisi uygun (kamera) ön plan türüyle beklemede tutar; kamera açmaz. */
+        const val ACTION_START_STANDBY = "com.nobetci.app.action.START_STANDBY"
         const val ACTION_STOP = "com.nobetci.app.action.STOP"
         const val ACTION_SILENCE = "com.nobetci.app.action.SILENCE"
         const val ACTION_WATCHDOG = "com.nobetci.app.action.WATCHDOG"
@@ -120,6 +122,9 @@ class GuardService : Service(), LifecycleOwner {
     private var lastHeartbeatAt = 0L
     @Volatile
     private var startAnnounced = false
+    /** Servis kamera ön plan türüyle başlatılabildi mi (arka planda kamera erişimi için gerekir). */
+    @Volatile
+    private var cameraTypeAllowed = false
 
     private val latestByCamera = ConcurrentHashMap<String, ByteArray>()
 
@@ -143,8 +148,6 @@ class GuardService : Service(), LifecycleOwner {
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
 
         isRunning = true
-        acquireWakeLock()
-        scheduleWatchdog()
         ensureForeground()
     }
 
@@ -166,9 +169,25 @@ class GuardService : Service(), LifecycleOwner {
                         priority = 2,
                         tags = listOf("shield")
                     )
-                    withContext(Dispatchers.Main) { stopSelf() }
+                    withContext(Dispatchers.Main) {
+                        // Otomatik nöbet açıksa servis kapanmaz, bekleme moduna geçer; değilse tamamen durur.
+                        if (Prefs.autoGuard(this@GuardService)) enterStandby() else stopSelf()
+                    }
                 }
                 return START_NOT_STICKY
+            }
+            ACTION_START_STANDBY -> {
+                // Kamera ön plan türü yalnızca uygulama ön plandayken alınabilir (Android 12+).
+                // Bu yüzden otomatik nöbet açılırken servis uygun türle beklemede başlatılır; ekran
+                // kapanınca yalnızca ACTION_START_AUTO gelir, yeni ön plan başlatma gerekmez.
+                if (!Prefs.autoGuard(this)) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                if (cameraTypeAllowed) updateNotification("Otomatik nöbet beklemede — ekran kapanınca başlar")
+                else Prefs.addEvent(this, "Uyarı: kamera ön plan türü alınamadı; arka planda kamera kısıtlı olabilir")
+                broadcastEvent()
+                return START_STICKY
             }
             ACTION_SILENCE -> {
                 AlarmPlayer.stop()
@@ -176,8 +195,12 @@ class GuardService : Service(), LifecycleOwner {
                 return START_STICKY
             }
             ACTION_WATCHDOG -> {
-                // AlarmManager her 15 dakikada bir ses verir; nöbet kapalıysa servisi kapat.
+                // AlarmManager her 15 dakikada bir ses verir; nöbet kapalıysa bekleme moduna dön ya da dur.
                 if (!Prefs.guardEnabled(this)) {
+                    if (Prefs.autoGuard(this)) {
+                        enterStandby()
+                        return START_STICKY
+                    }
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -199,6 +222,7 @@ class GuardService : Service(), LifecycleOwner {
             ACTION_START_AUTO -> {
                 Prefs.setGuardEnabled(this, true)
                 if (Prefs.guardSource(this).isBlank()) Prefs.setGuardSource(this, Prefs.SOURCE_AUTO)
+                beginActive()
                 announceStart(auto = true)
                 if (Prefs.motionEnabled(this)) startCamera() else updateNotification("Nöbet aktif • hareket algılama kapalı")
             }
@@ -209,6 +233,7 @@ class GuardService : Service(), LifecycleOwner {
                     announceStart(auto = false)
                 }
                 Prefs.setGuardEnabled(this, true)
+                beginActive()
                 if (Prefs.motionEnabled(this)) startCamera() else updateNotification("Nöbet aktif • hareket algılama kapalı")
             }
         }
@@ -249,6 +274,24 @@ class GuardService : Service(), LifecycleOwner {
     }
 
     // ----- Kalıcılık -----
+
+    /** Nöbet gerçekten başlarken: uyanık kal + bekçi alarmı. */
+    private fun beginActive() {
+        if (wakeLock?.isHeld != true) acquireWakeLock()
+        scheduleWatchdog()
+    }
+
+    /** Otomatik nöbet açıkken servisi kapatmadan bekleme moduna alır (kamera, alarm, uyanıklık kapalı). */
+    private fun enterStandby() {
+        releaseWakeLock()
+        cancelWatchdog()
+        AlarmPlayer.stop()
+        stopCamera()
+        startAnnounced = false
+        lastHeartbeatAt = 0L
+        updateNotification("Otomatik nöbet beklemede — ekran kapanınca başlar")
+        broadcastEvent()
+    }
 
     private fun acquireWakeLock() {
         try {
@@ -342,14 +385,24 @@ class GuardService : Service(), LifecycleOwner {
 
     private fun ensureForeground() {
         val notification = buildGuardNotification("Nöbet hazırlanıyor…")
+        val type = foregroundType()
         try {
-            ServiceCompat.startForeground(this, NOTIF_ID, notification, foregroundType())
+            ServiceCompat.startForeground(this, NOTIF_ID, notification, type)
+            cameraTypeAllowed = (type and ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA) != 0
         } catch (t: Throwable) {
-            Log.w(TAG, "startForeground türle başarısız, türsüz deneniyor", t)
+            // Android 12+ arka plandan kamera türlü ön plan servisi başlatmayı reddeder.
+            // Çökme olmasın diye yalnızca dataSync türüyle ön plana geç; kamera sonra denenir.
+            Log.w(TAG, "Kamera türlü startForeground reddedildi, dataSync ile deneniyor", t)
+            cameraTypeAllowed = false
             try {
-                ServiceCompat.startForeground(this, NOTIF_ID, notification, 0)
+                ServiceCompat.startForeground(this, NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } catch (t2: Throwable) {
                 Log.e(TAG, "startForeground başarısız", t2)
+                try {
+                    ServiceCompat.startForeground(this, NOTIF_ID, notification, 0)
+                } catch (t3: Throwable) {
+                    Log.e(TAG, "startForeground türsüz de başarısız", t3)
+                }
             }
         }
     }
@@ -405,6 +458,10 @@ class GuardService : Service(), LifecycleOwner {
             return
         }
         transitioning = true
+        if (!cameraTypeAllowed) {
+            Prefs.addEvent(this, "Kamera arka planda deneniyor ama servis kamera ön plan türünde değil (Android kısıtı)")
+            broadcastEvent()
+        }
         updateNotification("Nöbet aktif • kamera hazırlanıyor…")
 
         val future = ProcessCameraProvider.getInstance(this)
@@ -433,7 +490,7 @@ class GuardService : Service(), LifecycleOwner {
             } catch (t: Throwable) {
                 transitioning = false
                 Log.e(TAG, "Kamera başlatılamadı", t)
-                Prefs.addEvent(this, "Kamera başlatılamadı: ${t.javaClass.simpleName}")
+                Prefs.addEvent(this, "Kamera başlatılamadı: ${t.javaClass.simpleName}: ${t.message ?: ""}".trim().take(200))
                 broadcastEvent()
                 updateNotification("Kamera başlatılamadı")
             }

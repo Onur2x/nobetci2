@@ -73,7 +73,23 @@ class AutoGuardService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (isInteractive()) onScreenOn() else onScreenOff()
+        if (isInteractive()) {
+            onScreenOn()
+            // Uygulama ön plandayken (anahtarı açma anı) nöbet servisini kamera ön plan türüyle
+            // beklemede başlat. Böylece ekran kapanınca arka planda yeni ön plan servisi başlatmak
+            // gerekmez (Android 12+ kamera türü için arka plandan başlatmayı reddeder).
+            try {
+                ContextCompat.startForegroundService(
+                    this,
+                    Intent(this, GuardService::class.java).setAction(GuardService.ACTION_START_STANDBY)
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "Nöbet servisi beklemede başlatılamadı", t)
+                Prefs.addEvent(this, "Nöbet servisi beklemede başlatılamadı: ${t.javaClass.simpleName}")
+            }
+        } else {
+            onScreenOff()
+        }
         return START_STICKY
     }
 
@@ -157,7 +173,7 @@ class AutoGuardService : Service() {
             Log.w(TAG, "Otomatik nöbet başlatılamadı", t)
             Prefs.setGuardEnabled(this, false)
             Prefs.setGuardSource(this, "")
-            Prefs.addEvent(this, "Otomatik nöbet başlatılamadı: ${t.javaClass.simpleName}")
+            Prefs.addEvent(this, "Otomatik nöbet başlatılamadı: ${t.javaClass.simpleName}: ${t.message ?: ""}".trim())
             sendBroadcast(Intent(GuardService.ACTION_EVENT).setPackage(packageName))
             update("Otomatik nöbet başlatılamadı")
         }

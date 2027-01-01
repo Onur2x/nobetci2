@@ -11,6 +11,23 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         createChannels(this)
+        installCrashLogger()
+    }
+
+    /** Yakalanmamış çökmeyi "Son Olaylar"a tek satır olarak yazar (kullanıcı ekran görüntüsüyle bildirebilsin). */
+    private fun installCrashLogger() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                val top = error.stackTrace.firstOrNull()
+                val where = if (top != null) " (${top.className.substringAfterLast('.')}.${top.methodName}:${top.lineNumber})" else ""
+                val line = "ÇÖKME: ${error.javaClass.simpleName}: ${error.message ?: ""}$where".take(220)
+                Prefs.addEvent(applicationContext, line)
+                java.io.File(filesDir, "crash_last.txt").writeText(error.stackTraceToString())
+            } catch (_: Throwable) {
+            }
+            if (previous != null) previous.uncaughtException(thread, error) else android.os.Process.killProcess(android.os.Process.myPid())
+        }
     }
 
     companion object {
