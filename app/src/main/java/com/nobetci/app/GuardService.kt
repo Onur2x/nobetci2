@@ -35,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -79,6 +80,7 @@ class GuardService : Service(), LifecycleOwner {
         private const val POST_SECONDS = 30
         private const val CLIP_JPEG_QUALITY = 55
         private const val ALERT_JPEG_QUALITY = 78
+        private const val HEARTBEAT_INTERVAL_MS = 30 * 60 * 1000L
 
         @Volatile
         var isRunning: Boolean = false
@@ -114,6 +116,10 @@ class GuardService : Service(), LifecycleOwner {
     private var lastTriggerAt = 0L
     private var lastPersonCheckAt = 0L
     private var lastClipFrameAt = 0L
+    @Volatile
+    private var lastHeartbeatAt = 0L
+    @Volatile
+    private var startAnnounced = false
 
     private val latestByCamera = ConcurrentHashMap<String, ByteArray>()
 
@@ -149,7 +155,19 @@ class GuardService : Service(), LifecycleOwner {
             ACTION_STOP -> {
                 Prefs.setGuardEnabled(this, false)
                 Prefs.setGuardSource(this, "")
-                stopSelf()
+                AlarmPlayer.stop()
+                // Panelin "Nöbet bitti" görebilmesi için kısa durum mesajı gönder, sonra dur.
+                val topic = Prefs.topic(this)
+                scope.launch {
+                    NtfyClient.sendText(
+                        topic = topic,
+                        title = "Nobetci: Nobet bitti",
+                        message = "Nobet bitti; uyarilar durduruldu.",
+                        priority = 2,
+                        tags = listOf("shield")
+                    )
+                    withContext(Dispatchers.Main) { stopSelf() }
+                }
                 return START_NOT_STICKY
             }
             ACTION_SILENCE -> {
@@ -164,6 +182,14 @@ class GuardService : Service(), LifecycleOwner {
                     return START_NOT_STICKY
                 }
                 if (!cameraBound && !transitioning && Prefs.motionEnabled(this)) startCamera()
+                // Kalp atışı: 30 dakikada bir "Nöbet aktif" (telefon paneli nöbetin sürdüğünü görsün).
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (lastHeartbeatAt == 0L) {
+                    lastHeartbeatAt = nowElapsed
+                } else if (nowElapsed - lastHeartbeatAt >= HEARTBEAT_INTERVAL_MS) {
+                    lastHeartbeatAt = nowElapsed
+                    sendStatus("Nobetci: Nobet aktif", "Nobet aktif; kamera ve algilama calisiyor.")
+                }
                 return START_STICKY
             }
             ACTION_RELOAD_CAMERA -> {
@@ -173,11 +199,15 @@ class GuardService : Service(), LifecycleOwner {
             ACTION_START_AUTO -> {
                 Prefs.setGuardEnabled(this, true)
                 if (Prefs.guardSource(this).isBlank()) Prefs.setGuardSource(this, Prefs.SOURCE_AUTO)
+                announceStart(auto = true)
                 if (Prefs.motionEnabled(this)) startCamera() else updateNotification("Nöbet aktif • hareket algılama kapalı")
             }
             else -> {
                 // ACTION_START (elle) ya da START_STICKY sonrası intent'siz yeniden başlatma
-                if (intent?.action == ACTION_START) Prefs.setGuardSource(this, Prefs.SOURCE_MANUAL)
+                if (intent?.action == ACTION_START) {
+                    Prefs.setGuardSource(this, Prefs.SOURCE_MANUAL)
+                    announceStart(auto = false)
+                }
                 Prefs.setGuardEnabled(this, true)
                 if (Prefs.motionEnabled(this)) startCamera() else updateNotification("Nöbet aktif • hareket algılama kapalı")
             }
@@ -725,5 +755,34 @@ class GuardService : Service(), LifecycleOwner {
 
     private fun broadcastEvent() {
         sendBroadcast(Intent(ACTION_EVENT).setPackage(packageName))
+    }
+
+    // ----- Panel (PWA) durum mesajları -----
+
+    private fun announceStart(auto: Boolean) {
+        if (startAnnounced) return
+        startAnnounced = true
+        lastHeartbeatAt = SystemClock.elapsedRealtime()
+        sendStatus(
+            "Nobetci: Nobet basladi",
+            if (auto) "Nobet basladi (otomatik, arac kapandi)." else "Nobet basladi (elle)."
+        )
+    }
+
+    private fun sendStatus(title: String, message: String) {
+        val topic = Prefs.topic(this)
+        scope.launch {
+            val result = NtfyClient.sendText(
+                topic = topic,
+                title = title,
+                message = message,
+                priority = 2,
+                tags = listOf("shield")
+            )
+            if (result.isFailure) {
+                Prefs.addEvent(this@GuardService, "ntfy durum gönderilemedi: ${result.exceptionOrNull()?.message ?: "bilinmeyen hata"}")
+                broadcastEvent()
+            }
+        }
     }
 }

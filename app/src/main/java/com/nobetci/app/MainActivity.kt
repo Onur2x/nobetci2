@@ -31,6 +31,11 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCamera2Interop::class)
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        /** Sunucusuz PWA paneli (GitHub Pages). Konu, bağlantıda #t=<konu> olarak taşınır. */
+        private const val PWA_BASE = "https://onur2x.github.io/nobetci2/"
+    }
+
     private lateinit var binding: ActivityMainBinding
 
     private var updateChecked = false
@@ -91,8 +96,23 @@ class MainActivity : AppCompatActivity() {
         binding.btnStop.setOnClickListener {
             Prefs.setGuardEnabled(this, false)
             Prefs.setGuardSource(this, "")
-            stopService(Intent(this, GuardService::class.java))
+            try {
+                if (GuardService.isRunning) {
+                    startService(Intent(this, GuardService::class.java).setAction(GuardService.ACTION_STOP))
+                } else {
+                    stopService(Intent(this, GuardService::class.java))
+                }
+            } catch (_: Throwable) {
+                stopService(Intent(this, GuardService::class.java))
+            }
             binding.root.postDelayed({ refreshUi() }, 400)
+        }
+
+        binding.btnCopyPwa.setOnClickListener {
+            val link = PWA_BASE + "#t=" + Prefs.topic(this)
+            val cm = getSystemService(ClipboardManager::class.java)
+            cm?.setPrimaryClip(ClipData.newPlainText("Nöbetçi PWA", link))
+            Toast.makeText(this, "Panel bağlantısı kopyalandı; telefon tarayıcısında aç", Toast.LENGTH_LONG).show()
         }
 
         binding.btnCopyTopic.setOnClickListener {

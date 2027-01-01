@@ -2,7 +2,7 @@
 
 BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve telefonda **PWA** kontrol/uyarı paneli.
 
-> Durum: erken sürüm (`0.5.0`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, **TFLite kişi algılama + yakınlık tetiği**, çoklu kamera 360° taraması, **olay klibi (ön 15 sn + sonra 30 sn, 1 fps kare dizisi)**, 2x2 360° mozaik fotoğraf, SD kart yönetimi, **ekran kapanınca otomatik nöbet + yerel alarm (20 sn ses + titreşim + "Alarmı sustur")**, 15 dakikalık bekçi alarmı, BYD araç sinyali yoklaması ve uygulama içi otomatik güncelleme içerir.
+> Durum: erken sürüm (`0.6.0`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, **TFLite kişi algılama + yakınlık tetiği**, çoklu kamera 360° taraması, **olay klibi (ön 15 sn + sonra 30 sn, 1 fps kare dizisi)**, 2x2 360° mozaik fotoğraf, SD kart yönetimi, **ekran kapanınca otomatik nöbet + yerel alarm (20 sn ses + titreşim + "Alarmı sustur")**, 15 dakikalık bekçi alarmı, BYD araç sinyali yoklaması, uygulama içi otomatik güncelleme ve **sunucusuz canlı PWA paneli** (GitHub Pages) içerir.
 
 ## Yol haritası
 
@@ -12,8 +12,19 @@ BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve
 | **0.2** | Uygulama içi güncelleme (GitHub sürümünden otomatik kontrol, APK indirip kurulum ekranı açma), imzalı release APK |
 | **0.3** | TFLite (EfficientDet-Lite0) kişi algılama, kutu boyutuna göre yakınlık eşiği (%4/%8/%15), kişi tetiği; kamera seçiciyle araçtaki diğer kamera kimliklerini deneme |
 | **0.4** | Çoklu kamera 360° taraması (seçilen kameralar sırayla ~2 sn), olay klibi (ön 15 sn + sonra 30 sn, 1 fps JPEG kare dizisi + clip.json), 2x2 mozaik uyarı fotoğrafı, SD kart yönetimi (en yeni 100 klip / 300 JPEG tutulur, eskiler silinir), APK arm64-v8a ile küçültüldü |
-| **0.5 (bu sürüm)** | Otomatik nöbet: ekran kapanınca (araç kapanıp kilitlenince) bekleme süresi sonunda nöbet kendiliğinden başlar, ekran yanınca (araç açılınca) otomatik başlamış nöbet biter; hafif gözcü servisi (`AutoGuardService`), açılışta/alarmda geri gelme, 15 dakikalık `AlarmManager` bekçisi; yerel alarm (20 sn alarm sesi + titreşim, bildirimden "Alarmı sustur"); BYD araç sinyali yoklaması (erişim varsa sonraki sürümde kapı kilidi/kontak sinyalleri) |
+| **0.5** | Otomatik nöbet: ekran kapanınca (araç kapanıp kilitlenince) bekleme süresi sonunda nöbet kendiliğinden başlar, ekran yanınca (araç açılınca) otomatik başlamış nöbet biter; hafif gözcü servisi (`AutoGuardService`), açılışta/alarmda geri gelme, 15 dakikalık `AlarmManager` bekçisi; yerel alarm (20 sn alarm sesi + titreşim, bildirimden "Alarmı sustur"); BYD araç sinyali yoklaması (erişim varsa sonraki sürümde kapı kilidi/kontak sinyalleri) |
+| **0.6 (bu sürüm)** | **Sunucusuz PWA paneli** (GitHub Pages, `pwa/`): telefon tarayıcısında/ana ekranda açılır, ntfy konusuna WebSocket ile abone olur, açıkken canlı uyarı + fotoğraf/360° mozaik gösterir, nöbet durumunu (başladı / 30 dk'lık kalp atışı / bitti) gösterir. Uygulama nöbet başlarken, bitince ve 30 dakikada bir ntfy'ye kısa durum mesajı yollar; "PWA panel bağlantısını kopyala" butonu konu gömülü bağlantıyı panoya kopyalar. |
 | **1.0** | VPS + tam PWA: uzaktan klip izleme, canlı yayın, Web Push |
+
+### PWA paneli (sunucusuz)
+
+Adres: **https://onur2x.github.io/nobetci2/**
+
+1. Araçtaki uygulamada **Uyarı Kanalı → PWA panel bağlantısını kopyala**'ya bas (bağlantıda konu `#t=<konu>` olarak gömülüdür).
+2. Telefonun tarayıcısında (Chrome) bağlantıyı aç; panel açılır ve ntfy konusuna bağlanır. Yalnızca konu adını da yapıştırabilirsin.
+3. Tarayıcı menüsü → **Ana ekrana ekle** ile uygulama gibi kur.
+4. Panel açıkken uyarılar canlı düşer (ses + titreşim + fotoğraf; görsele dokununca tam boy açılır). Nöbet durumu: "Nöbet aktif" (son sinyal zamanı), "Nöbet bitti" ya da 75 dk sinyal gelmezse "Durum belirsiz".
+5. Panel kapalıyken bildirim gelmez; arka plan bildirimi için ntfy uygulamasında aynı konuya abone ol. ntfy görselleri yaklaşık 3 saat saklar; kalıcı kayıt araçtaki SD karttadır.
 
 > Not: Otomatik nöbet şimdilik **ekran aç/kapa** sinyaliyle çalışır; BYD araç verileri (kapı kilidi, kontak, vites) imza/yetkili izin gerektirdiğinden üçüncü taraf uygulamalara genelde kapalıdır. Uygulamadaki **Araç sinyali yokla** cihazda `android.hardware.bydauto.*` sınıflarının/izinlerinin açık olup olmadığını raporlar; açıksa gerçek araç sinyalleri sonraki sürümde bağlanır. Ekranın araç çalışırken kapatılması (ör. ekranı kapat düğmesi) otomatik nöbeti yanlışlıkla başlatabilir; bu yüzden bekleme süresi (varsayılan 45 sn) vardır ve varsayılan olarak otomatik nöbet kapalıdır.
 
@@ -48,7 +59,9 @@ Her push'ta GitHub Actions imzalı release APK üretir, `nobetci.apk` adıyla s�
 ## Notlar ve sınırlar
 
 - Sunucu gerekmez; uyarılar ücretsiz `ntfy.sh` üzerinden gider. Konu adı gizli anahtar gibidir, paylaşılmamalıdır.
-- PWA'nın kapalıyken push alması, klip izleme ve canlı yayın ücretsiz VPS aşamasına bırakılmıştır.
+- PWA paneli sunucusuzdur: yalnızca açıkken canlı çalışır. Kapalıyken Web Push, uzaktan klip izleme ve canlı yayın ücretsiz VPS aşamasına (1.0) bırakılmıştır.
+- Nöbet durumu ntfy mesajlarına dayanır: "Nöbet başladı", 30 dakikada bir "Nöbet aktif" kalp atışı (günlük ~48 küçük mesaj), "Nöbet bitti". Telefon paneli bu mesajlardan durumu çıkarır.
+- PWA GitHub Actions ile yayınlanır (`.github/workflows/pages.yml`, `pwa/` klasörü); Pages kaynağı ilk çalıştırmada otomatik ayarlanır (`configure-pages` enablement).
 - Hareket algılama deneyseldir (parlaklık değişimi). Kişi algılama modeli EfficientDet-Lite0'dır; yakınlık eşiği sahada kalibre edilmelidir.
 - Klip 1 fps kare dizisidir, MP4 değildir; kare başına yaklaşık 15-40 KB tutar (klip başına ~1-2 MB).
 - Yoldaş Araç uygulaması yazarının manifestindeki yasak nedeniyle incelenmemiştir; Electro - Car yalnızca yaklaşım/izin ve kalıcılık modeli için referans alınmıştır.

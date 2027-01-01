@@ -121,8 +121,17 @@ class AutoGuardService : Service() {
                 Prefs.setGuardEnabled(this, false)
                 Prefs.setGuardSource(this, "")
                 try {
-                    stopService(Intent(this, GuardService::class.java))
+                    if (GuardService.isRunning) {
+                        // ACTION_STOP: panel için "Nöbet bitti" mesajı gönderip servisi kapatır.
+                        startService(Intent(this, GuardService::class.java).setAction(GuardService.ACTION_STOP))
+                    } else {
+                        stopService(Intent(this, GuardService::class.java))
+                    }
                 } catch (_: Throwable) {
+                    try {
+                        stopService(Intent(this, GuardService::class.java))
+                    } catch (_: Throwable) {
+                    }
                 }
                 Prefs.addEvent(this, "Ekran yandı (araç açıldı) — otomatik nöbet bitti")
                 sendBroadcast(Intent(GuardService.ACTION_EVENT).setPackage(packageName))

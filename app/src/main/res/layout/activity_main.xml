@@ -199,7 +199,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
-                    android:text="Telefonundaki ntfy uygulamasında bu konuya abone ol. Nöbet sırasında uyarılar buraya düşer." />
+                    android:text="Telefonundaki ntfy uygulamasında bu konuya abone ol. Nöbet sırasında uyarılar buraya düşer. Canlı panel (PWA) için aşağıdaki bağlantıyı telefon tarayıcısında aç." />
 
                 <TextView
                     android:id="@+id/tvTopic"
@@ -253,6 +253,15 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:text="Test bildirimi gönder"
+                    app:cornerRadius="14dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnCopyPwa"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="PWA panel bağlantısını kopyala"
                     app:cornerRadius="14dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
