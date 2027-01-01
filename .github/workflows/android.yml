@@ -31,23 +31,26 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Build signed release APK
+        run: gradle assembleRelease -PappVersionCode=${{ github.run_number }} --no-daemon --stacktrace
 
-      - name: Upload APK
+      - name: Prepare APK
+        run: cp app/build/outputs/apk/release/app-release.apk nobetci.apk
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: nobetci-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: nobetci-apk
+          path: nobetci.apk
           if-no-files-found: error
 
       - name: Publish release with APK
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.0-build${{ github.run_number }}
-          name: Nöbetci v0.1.0 (build ${{ github.run_number }})
+          tag_name: v0.2.0-b${{ github.run_number }}
+          name: Nöbetci v0.2.0 (build ${{ github.run_number }})
           body: |
-            Otomatik üretilen debug APK.
-            Kurulum: `app-debug.apk` dosyasını indir ve Android cihaza kur.
-          files: app/build/outputs/apk/debug/app-debug.apk
+            Uygulama içi güncelleme ile kurulabilen imzalı APK.
+            Güncelleme: Nöbetci → Güncelleme kartı → Kontrol et → İndir ve kur.
+          files: nobetci.apk
           generate_release_notes: false

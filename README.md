@@ -2,28 +2,31 @@
 
 BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve telefonda **PWA** kontrol/uyarı paneli.
 
-> Durum: erken sürüm (`0.1.0`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, tek kamera ile hareket algılama ve fotoğrafın seçili klasöre (SD kart) kaydedilmesini içerir.
+> Durum: erken sürüm (`0.2.0`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, tek kamera ile hareket algılama, fotoğrafın seçili klasöre (SD kart) kaydedilmesi ve **uygulama içi otomatik güncelleme** içerir.
 
 ## Yol haritası
 
 | Aşama | Kapsam |
 |---|---|
-| **0.1 (bu sürüm)** | Kurulum/ayarlar ekranı, ntfy konusu, test bildirimi, ön plan servisi, pil muafiyeti, açılışta yeniden başlama, hareket algılama, fotoğraf kaydı, ntfy'ye fotoğraflı uyarı |
-| **0.2** | 360° (ön/arka/sağ/sol) kamera analizi, kişi/yakınlık tetiği, video klip (ön tampon + sonrası), SD kart yönetimi |
+| **0.1** | Kurulum/ayarlar ekranı, ntfy konusu, test bildirimi, ön plan servisi, pil muafiyeti, açılışta yeniden başlama, hareket algılama, fotoğraf kaydı, ntfy'ye fotoğraflı uyarı |
+| **0.2 (bu sürüm)** | Uygulama içi güncelleme (GitHub sürümünden otomatik kontrol, APK indirip kurulum ekranı açma), imzalı release APK |
+| **0.3** | 360° (ön/arka/sağ/sol) kamera analizi, kişi/yakınlık tetiği, video klip (ön tampon + sonrası), SD kart yönetimi |
 | **0.3** | BYD araç sinyalleriyle otomatik nöbet (araç kapanınca başla, açılınca bitir), yerel alarm |
 | **0.4** | Telefon PWA: eşleştirme, olay listesi, klip izleme; ntfy ile uyarı |
 | **Sonra** | Ücretsiz VPS: PWA push, uzaktan klip izleme, isteğe bağlı canlı yayın |
 
 ## Kurulum
 
-En kolay yol: [son sürüm APK'yı indir](https://github.com/Onur2x/nobetci2/releases/latest/download/app-debug.apk).
+İlk kurulum: [son sürüm APK'yı indir](https://github.com/Onur2x/nobetci2/releases/latest/download/nobetci.apk) (Releases: https://github.com/Onur2x/nobetci2/releases).
 
-Her push'ta GitHub Actions APK üretir ve bir sürüme ekler:
+**Uygulama içi güncelleme:** Bir kez kurduktan sonra APK indirmene gerek yok. Nöbetci açılışta GitHub'daki en son sürümü kendisi kontrol eder; **Güncelleme** kartında "Yeni sürüm mevcut" yazarsa **İndir ve kur**'a dokun. İlk seferde Android "Bilinmeyen kaynaklardan uygulama yüklemeye izin ver" derse izni aç ve uygulamaya geri dön. APK uygulama içinde indirilir ve kurulum ekranı açılır; mevcut uygulamanın üzerine güncellenir.
 
-- **Releases** sayfası: https://github.com/Onur2x/nobetci2/releases
-- **Actions** artefaktı: son "Android APK" çalışması → `nobetci-debug-apk`
+> Not: İlk APK'lar farklı bir anahtarla imzalanmıştı (v0.1.0 debug). Bu yüzden ilk imzalı sürümü kurmadan önce eski Nöbetci'yi bir kez kaldırman gerekebilir; sonraki tüm güncellemeler aynı anahtarla imzalandığından doğrudan üzerine kurulur.
 
-İndirdiğin `app-debug.apk` dosyasını Android cihaza (araç ünitesi veya test telefonu) kur; bilinmeyen kaynaklardan kurulum izni gerekir.
+Her push'ta GitHub Actions imzalı release APK üretir, `nobetci.apk` adıyla sürüme ekler:
+
+- Sürüm etiketi: `v<versionName>-b<build>` (build = uygulamanın versionCode'u = GitHub çalışma numarası)
+- İmza anahtarı: `keystore/nobetci-release.jks` (ayrıntılar `app/build.gradle.kts` içinde)
 
 ## Kullanım
 

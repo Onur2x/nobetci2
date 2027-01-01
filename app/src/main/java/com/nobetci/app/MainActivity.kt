@@ -28,6 +28,11 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
 
+    private var updateChecked = false
+    private var updateDownloading = false
+    private var latestRelease: UpdateManager.ReleaseInfo? = null
+    private var awaitingInstallPermission = false
+
     private val eventReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             refreshUi()
@@ -150,6 +155,14 @@ class MainActivity : AppCompatActivity() {
             storagePicker.launch(null)
         }
 
+        binding.btnCheckUpdate.setOnClickListener {
+            checkForUpdates(manual = true)
+        }
+
+        binding.btnInstallUpdate.setOnClickListener {
+            performUpdate()
+        }
+
         binding.switchMotion.setOnCheckedChangeListener { _, checked ->
             Prefs.setMotionEnabled(this, checked)
             if (GuardService.isRunning) {
@@ -179,6 +192,110 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshUi()
+        if (!updateChecked) {
+            updateChecked = true
+            checkForUpdates(manual = false)
+        }
+        if (awaitingInstallPermission) {
+            awaitingInstallPermission = false
+            if (UpdateManager.canInstallPackages(this)) {
+                performUpdate()
+            }
+        }
+    }
+
+    // ----- Güncelleme -----
+
+    private fun checkForUpdates(manual: Boolean) {
+        if (updateDownloading) return
+        binding.btnCheckUpdate.isEnabled = false
+        if (manual) setUpdateStatus("Kontrol ediliyor…")
+        lifecycleScope.launch {
+            val result = UpdateManager.fetchLatest()
+            binding.btnCheckUpdate.isEnabled = true
+            val info = result.getOrNull()
+            if (info == null) {
+                if (manual) {
+                    setUpdateStatus("Kontrol edilemedi: ${result.exceptionOrNull()?.message ?: "internet yok"}")
+                } else {
+                    setUpdateStatus("Güncelleme kontrol edilemedi; internet bağlantısını kontrol et.")
+                }
+                updateInstallButton()
+                return@launch
+            }
+            latestRelease = info
+            val current = UpdateManager.currentVersionCode(this@MainActivity)
+            if (info.build > current) {
+                setUpdateStatus("Yeni sürüm mevcut: v${info.versionName} (build ${info.build}). İndirmek için dokun.")
+            } else {
+                setUpdateStatus("Uygulama güncel (v${info.versionName}, build ${info.build}).")
+            }
+            updateInstallButton()
+        }
+    }
+
+    private fun setUpdateStatus(text: String) {
+        binding.tvUpdateStatus.text = text
+    }
+
+    private fun updateInstallButton() {
+        val info = latestRelease ?: run {
+            binding.btnInstallUpdate.isEnabled = false
+            binding.btnInstallUpdate.visibility = View.GONE
+            return
+        }
+        val current = UpdateManager.currentVersionCode(this)
+        val hasUpdate = info.build > current || UpdateManager.pendingApk(this).exists()
+        binding.btnInstallUpdate.visibility = if (hasUpdate) View.VISIBLE else View.GONE
+        binding.btnInstallUpdate.isEnabled = hasUpdate && !updateDownloading
+        binding.btnInstallUpdate.text = if (updateDownloading) "İndiriliyor…" else "İndir ve kur"
+    }
+
+    private fun performUpdate() {
+        if (updateDownloading) return
+        val info = latestRelease ?: return
+        if (info.build <= UpdateManager.currentVersionCode(this) && !UpdateManager.pendingApk(this).exists()) {
+            return
+        }
+        if (!UpdateManager.canInstallPackages(this)) {
+            awaitingInstallPermission = true
+            setUpdateStatus("Bilinmeyen kaynaklardan uygulama yüklemeye izin ver, ardından bu ekrana dön.")
+            UpdateManager.openInstallPermissionSettings(this)
+            return
+        }
+        val existing = UpdateManager.pendingApk(this)
+        if (existing.exists() && existing.length() > 100_000) {
+            if (UpdateManager.install(this, existing)) {
+                setUpdateStatus("Kurulum ekranı açıldı. Güncellemeyi onayla.")
+            } else {
+                setUpdateStatus("Kurulum ekranı açılamadı.")
+            }
+            return
+        }
+        updateDownloading = true
+        updateInstallButton()
+        binding.btnCheckUpdate.isEnabled = false
+        setUpdateStatus("İndiriliyor… %0")
+        lifecycleScope.launch {
+            val result = UpdateManager.download(this@MainActivity, info.apkUrl) { percent ->
+                runOnUiThread { if (updateDownloading) setUpdateStatus("İndiriliyor… %$percent") }
+            }
+            updateDownloading = false
+            binding.btnCheckUpdate.isEnabled = true
+            val file = result.getOrNull()
+            if (file == null) {
+                setUpdateStatus("İndirilemedi: ${result.exceptionOrNull()?.message ?: "bilinmeyen hata"}")
+                updateInstallButton()
+                return@launch
+            }
+            setUpdateStatus("İndirildi. Kurulum ekranı açılıyor…")
+            if (UpdateManager.install(this@MainActivity, file)) {
+                setUpdateStatus("Kurulum ekranı açıldı. Güncellemeyi onayla.")
+            } else {
+                setUpdateStatus("Kurulum ekranı açılamadı.")
+            }
+            updateInstallButton()
+        }
     }
 
     override fun onStop() {
@@ -268,6 +385,8 @@ class MainActivity : AppCompatActivity() {
         binding.switchMotion.isChecked = Prefs.motionEnabled(this)
         binding.tvEvents.text = Prefs.events(this).ifBlank { "Henüz olay yok." }
         binding.tvTopic.text = Prefs.topic(this)
+        binding.tvVersion.text = "v${UpdateManager.currentVersionName(this)} (${UpdateManager.currentVersionCode(this)})"
+        updateInstallButton()
     }
 
     private fun notificationsAllowed(): Boolean {
