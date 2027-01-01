@@ -2,15 +2,18 @@
 
 BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve telefonda **PWA** kontrol/uyarı paneli.
 
-> Durum: erken sürüm (`0.2.0`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, tek kamera ile hareket algılama, fotoğrafın seçili klasöre (SD kart) kaydedilmesi ve **uygulama içi otomatik güncelleme** içerir.
+> Durum: erken sürüm (`0.3.0`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, **TFLite kişi algılama + yakınlık tetiği**, kamera seçici, fotoğrafın seçili klasöre (SD kart) kaydedilmesi ve uygulama içi otomatik güncelleme içerir.
 
 ## Yol haritası
 
 | Aşama | Kapsam |
 |---|---|
 | **0.1** | Kurulum/ayarlar ekranı, ntfy konusu, test bildirimi, ön plan servisi, pil muafiyeti, açılışta yeniden başlama, hareket algılama, fotoğraf kaydı, ntfy'ye fotoğraflı uyarı |
-| **0.2 (bu sürüm)** | Uygulama içi güncelleme (GitHub sürümünden otomatik kontrol, APK indirip kurulum ekranı açma), imzalı release APK |
-| **0.3** | 360° (ön/arka/sağ/sol) kamera analizi, kişi/yakınlık tetiği, video klip (ön tampon + sonrası), SD kart yönetimi |
+| **0.2** | Uygulama içi güncelleme (GitHub sürümünden otomatik kontrol, APK indirip kurulum ekranı açma), imzalı release APK |
+| **0.3 (bu sürüm)** | TFLite (EfficientDet-Lite0) kişi algılama, kutu boyutuna göre yakınlık eşiği (%4/%8/%15), kişi tetiği; kamera seçiciyle araçtaki diğer kamera kimliklerini deneme |
+| **0.4** | 360° (ön/arka/sağ/sol) eşzamanlı kamera analizi, video klip (ön tampon + sonrası), SD kart yönetimi |
+| **0.5** | Araç kapalıyken otomatik nöbet (araç sinyalleri), yerel alarm |
+| **1.0** | VPS + tam PWA: uzaktan klip izleme, canlı yayın, Web Push |
 | **0.3** | BYD araç sinyalleriyle otomatik nöbet (araç kapanınca başla, açılınca bitir), yerel alarm |
 | **0.4** | Telefon PWA: eşleştirme, olay listesi, klip izleme; ntfy ile uyarı |
 | **Sonra** | Ücretsiz VPS: PWA push, uzaktan klip izleme, isteğe bağlı canlı yayın |

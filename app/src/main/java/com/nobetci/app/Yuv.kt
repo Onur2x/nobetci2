@@ -1,13 +1,15 @@
 package com.nobetci.app
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
 import androidx.camera.core.ImageProxy
 import java.io.ByteArrayOutputStream
 
-/** YUV_420_888 kareyi anlık görüntü (JPEG) olarak kodlar. */
-fun ImageProxy.toJpeg(quality: Int = 78): ByteArray? {
+/** YUV_420_888 kareyi NV21 bayt dizisine çevirir. */
+fun ImageProxy.toNv21(): ByteArray? {
     return try {
         val width = width
         val height = height
@@ -48,11 +50,30 @@ fun ImageProxy.toJpeg(quality: Int = 78): ByteArray? {
                 nv21[pos++] = u
             }
         }
+        nv21
+    } catch (t: Throwable) {
+        null
+    }
+}
 
+/** YUV_420_888 kareyi anlık görüntü (JPEG) olarak kodlar. */
+fun ImageProxy.toJpeg(quality: Int = 78): ByteArray? {
+    return try {
+        val nv21 = toNv21() ?: return null
         val out = ByteArrayOutputStream()
         YuvImage(nv21, ImageFormat.NV21, width, height, null)
             .compressToJpeg(Rect(0, 0, width, height), quality, out)
         out.toByteArray()
+    } catch (t: Throwable) {
+        null
+    }
+}
+
+/** YUV_420_888 kareyi kişi algılama modeli için Bitmap'e çevirir. */
+fun ImageProxy.toBitmap(quality: Int = 70): Bitmap? {
+    val jpeg = toJpeg(quality) ?: return null
+    return try {
+        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
     } catch (t: Throwable) {
         null
     }

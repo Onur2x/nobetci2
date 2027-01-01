@@ -16,6 +16,9 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import android.util.Size
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -35,9 +38,11 @@ import java.util.concurrent.Executors
 
 /**
  * Nöbetin kalıcı servisi: ön planda bildirimle yaşar, ekran kapansa da çalışır.
- * Şimdilik tek kamera ile hareket algılar; tetiklenince fotoğrafı kaydedip ntfy'ye gönderir.
- * Çoklu kamera, video klip, otomatik nöbet ve araç sinyalleri sonraki adımlarda eklenecek.
+ * Seçili kamerayı (varsayılan arka) düşük kare hızında tarar; hareket ve/veya
+ * TFLite kişi+yakınlık tetiğiyle fotoğrafı kaydedip ntfy'ye gönderir.
+ * Çoklu kamera eşzamanlı tarama, video klip, otomatik nöbet ve araç sinyalleri sonraki adımlarda.
  */
+@OptIn(ExperimentalCamera2Interop::class)
 class GuardService : Service(), LifecycleOwner {
 
     companion object {
@@ -48,6 +53,8 @@ class GuardService : Service(), LifecycleOwner {
         const val NOTIF_ID = 1001
         const val ALERT_NOTIF_ID = 1002
         private const val COOLDOWN_MS = 30_000L
+        private const val PERSON_INTERVAL_MS = 1_500L
+        private const val PERSON_MIN_GAP_MS = 600L
 
         @Volatile
         var isRunning: Boolean = false
@@ -61,10 +68,12 @@ class GuardService : Service(), LifecycleOwner {
     private val cameraExecutor = Executors.newSingleThreadExecutor()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val detector = MotionDetector()
+    private var personDetector: PersonDetector? = null
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var cameraBound = false
     private var lastTriggerAt = 0L
+    private var lastPersonCheckAt = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -245,6 +254,7 @@ class GuardService : Service(), LifecycleOwner {
                 val analysis = ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+                    .setTargetResolution(Size(640, 480))
                     .build()
 
                 analysis.setAnalyzer(cameraExecutor) { proxy ->
@@ -254,11 +264,15 @@ class GuardService : Service(), LifecycleOwner {
                 provider.unbindAll()
                 provider.bindToLifecycle(
                     this,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    buildSelector(provider),
                     analysis
                 )
                 cameraBound = true
                 detector.reset()
+                lastPersonCheckAt = 0L
+                if (personDetector == null) {
+                    personDetector = PersonDetector(this)
+                }
             } catch (t: Throwable) {
                 Log.e(TAG, "Kamera başlatılamadı", t)
                 Prefs.addEvent(this, "Kamera başlatılamadı: ${t.javaClass.simpleName}")
@@ -268,18 +282,80 @@ class GuardService : Service(), LifecycleOwner {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    private fun buildSelector(provider: ProcessCameraProvider): CameraSelector {
+        val wanted = Prefs.cameraId(this)
+        if (wanted.isNotBlank()) {
+            try {
+                val exists = provider.availableCameraInfos.any {
+                    try {
+                        Camera2CameraInfo.from(it).cameraId == wanted
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+                if (exists) {
+                    return CameraSelector.Builder()
+                        .addCameraFilter { infos ->
+                            infos.filter { info ->
+                                try {
+                                    Camera2CameraInfo.from(info).cameraId == wanted
+                                } catch (_: Throwable) {
+                                    false
+                                }
+                            }
+                        }
+                        .build()
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Seçili kamera kullanılamadı, varsayılana dönülüyor", t)
+            }
+        }
+        return CameraSelector.DEFAULT_BACK_CAMERA
+    }
+
     private fun processFrame(proxy: ImageProxy) {
+        var triggered = false
+        var personTrigger = false
+        var fraction = 0f
+        var jpeg: ByteArray? = null
         try {
             val now = SystemClock.elapsedRealtime()
-            if (detector.analyze(proxy) && now - lastTriggerAt > COOLDOWN_MS) {
+            val motion = detector.analyze(proxy)
+            val pd = personDetector
+            val personOn = Prefs.personEnabled(this) && pd != null && pd.available
+            if (personOn) {
+                val due = motion && now - lastPersonCheckAt > PERSON_MIN_GAP_MS ||
+                    now - lastPersonCheckAt > PERSON_INTERVAL_MS
+                if (due) {
+                    lastPersonCheckAt = now
+                    val bitmap = proxy.toBitmap()
+                    if (bitmap != null) {
+                        val res = pd!!.detect(bitmap)
+                        bitmap.recycle()
+                        fraction = res.maxBoxFraction
+                        val threshold = Prefs.proximityPercent(this) / 100f
+                        if (res.persons > 0 && fraction >= threshold) {
+                            triggered = true
+                            personTrigger = true
+                        }
+                    }
+                }
+            } else if (motion) {
+                triggered = true
+            }
+            if (triggered && now - lastTriggerAt > COOLDOWN_MS) {
                 lastTriggerAt = now
-                val jpeg = proxy.toJpeg(78)
-                onDetection(jpeg)
+                jpeg = proxy.toJpeg(78)
+            } else if (triggered) {
+                return
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Kare işlenemedi", t)
         } finally {
             proxy.close()
+        }
+        if (triggered) {
+            onDetection(jpeg, personTrigger, fraction)
         }
     }
 
@@ -290,35 +366,43 @@ class GuardService : Service(), LifecycleOwner {
         } catch (_: Throwable) {
         }
         detector.reset()
+        personDetector?.close()
+        personDetector = null
     }
 
-    private fun onDetection(jpeg: ByteArray?) {
-        updateNotification("Hareket algılandı • kayıt alınıyor")
+    private fun onDetection(jpeg: ByteArray?, person: Boolean, fraction: Float) {
+        val percent = (fraction * 100).toInt()
+        val kind = if (person) "Kişi" else "Hareket"
+        val fileBase = if (person) "kisi" else "hareket"
+        val title = if (person) "Nöbetci: Kişi algılandı (%$percent yakınlık)" else "Nöbetci: Hareket algılandı"
+        val ntfyTitle = if (person) "Nobetci: Kisi algilandi" else "Nobetci: Hareket algilandi"
+        val detail = if (person) "Kisi algilandi (kutu alani %$percent)." else "Hareket algilandi."
+        updateNotification("$kind algılandı • kayıt alınıyor")
         scope.launch {
-            val savedPath = if (jpeg != null) Storage.saveJpeg(this@GuardService, jpeg, "hareket") else null
+            val savedPath = if (jpeg != null) Storage.saveJpeg(this@GuardService, jpeg, fileBase) else null
             val topic = Prefs.topic(this@GuardService)
 
             val summary = if (savedPath != null) {
-                "Hareket algılandı; fotoğraf kaydedildi: $savedPath"
+                "$kind algılandı; fotoğraf kaydedildi: $savedPath"
             } else {
-                "Hareket algılandı; fotoğraf kaydedilemedi"
+                "$kind algılandı; fotoğraf kaydedilemedi"
             }
             Prefs.addEvent(this@GuardService, summary)
             broadcastEvent()
-            showAlertNotification("Nöbetci: Hareket algılandı", summary)
+            showAlertNotification(title, summary)
 
             val result = if (jpeg != null) {
                 NtfyClient.sendImage(
                     topic = topic,
-                    title = "Nobetci: Hareket algilandi",
-                    message = "Hareket algilandi. Fotograf ekte; kayit aractaki klasorde.",
+                    title = ntfyTitle,
+                    message = "$detail Fotograf ekte; kayit aractaki klasorde.",
                     jpeg = jpeg,
-                    filename = "hareket.jpg"
+                    filename = "$fileBase.jpg"
                 )
             } else {
                 NtfyClient.sendText(
                     topic = topic,
-                    title = "Nöbetci: Hareket algılandı",
+                    title = title,
                     message = summary
                 )
             }
@@ -326,7 +410,7 @@ class GuardService : Service(), LifecycleOwner {
                 Prefs.addEvent(this@GuardService, "ntfy gönderilemedi: ${result.exceptionOrNull()?.message ?: "bilinmeyen hata"}")
                 broadcastEvent()
             }
-            updateNotification("Nöbet aktif • hareket algılama çalışıyor")
+            updateNotification("Nöbet aktif • algılama çalışıyor")
         }
     }
 

@@ -17,6 +17,10 @@ import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.CameraSelector
+import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -24,6 +28,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.nobetci.app.databinding.ActivityMainBinding
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalCamera2Interop::class)
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
@@ -165,14 +170,95 @@ class MainActivity : AppCompatActivity() {
 
         binding.switchMotion.setOnCheckedChangeListener { _, checked ->
             Prefs.setMotionEnabled(this, checked)
-            if (GuardService.isRunning) {
-                val reload = Intent(this, GuardService::class.java).setAction(GuardService.ACTION_RELOAD_CAMERA)
-                try {
-                    startService(reload)
-                } catch (_: Throwable) {
-                }
+            reloadCameraIfRunning()
+        }
+
+        binding.switchPerson.setOnCheckedChangeListener { _, checked ->
+            Prefs.setPersonEnabled(this, checked)
+            reloadCameraIfRunning()
+        }
+
+        binding.btnProximity.setOnClickListener {
+            showProximityPicker()
+        }
+
+        binding.btnCamera.setOnClickListener {
+            showCameraPicker()
+        }
+    }
+
+    private fun reloadCameraIfRunning() {
+        if (GuardService.isRunning) {
+            val reload = Intent(this, GuardService::class.java).setAction(GuardService.ACTION_RELOAD_CAMERA)
+            try {
+                startService(reload)
+            } catch (_: Throwable) {
             }
         }
+    }
+
+    private fun showProximityPicker() {
+        val values = intArrayOf(4, 8, 15)
+        val labels = arrayOf(
+            "Uzak — kutu alanı %4 (biraz daha uzaktan tetikler)",
+            "Orta — kutu alanı %8 (önerilen, ~2-3 metre)",
+            "Yakın — kutu alanı %15 (çok yaklaşınca tetikler)"
+        )
+        val current = Prefs.proximityPercent(this)
+        val checked = values.indexOfFirst { it >= current }.let { if (it < 0) 1 else it }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Yakınlık eşiği")
+            .setSingleChoiceItems(labels, checked) { dialog, which ->
+                Prefs.setProximityPercent(this, values[which])
+                dialog.dismiss()
+                refreshUi()
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
+
+    private fun showCameraPicker() {
+        binding.btnCamera.isEnabled = false
+        binding.btnCamera.text = "Kamera: taranıyor…"
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            binding.btnCamera.isEnabled = true
+            val entries: List<Pair<String, String>> = try {
+                val provider = future.get()
+                provider.availableCameraInfos.mapNotNull { info ->
+                    try {
+                        val id = Camera2CameraInfo.from(info).cameraId
+                        val facing = when (info.lensFacing) {
+                            CameraSelector.LENS_FACING_FRONT -> "ön"
+                            CameraSelector.LENS_FACING_BACK -> "arka"
+                            CameraSelector.LENS_FACING_EXTERNAL -> "harici"
+                            else -> "?"
+                        }
+                        id to "$id ($facing)"
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+            } catch (_: Throwable) {
+                emptyList()
+            }
+            val current = Prefs.cameraId(this)
+            val labels = ArrayList<String>()
+            labels.add("Otomatik (varsayılan arka)")
+            entries.forEach { labels.add(it.second) }
+            val checked = if (current.isBlank()) 0 else (entries.indexOfFirst { it.first == current } + 1).coerceAtLeast(0)
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Kamera seç (${entries.size} kamera bulundu)")
+                .setSingleChoiceItems(labels.toTypedArray(), checked) { dialog, which ->
+                    Prefs.setCameraId(this, if (which == 0) "" else entries[which - 1].first)
+                    dialog.dismiss()
+                    refreshUi()
+                    reloadCameraIfRunning()
+                }
+                .setNegativeButton("Vazgeç", null)
+                .show()
+            refreshUi()
+        }, ContextCompat.getMainExecutor(this))
     }
 
     override fun onStart() {
@@ -383,6 +469,10 @@ class MainActivity : AppCompatActivity() {
         binding.btnStorage.text = if (Prefs.storageTreeUri(this) == null) "Klasör seç" else "Değiştir"
 
         binding.switchMotion.isChecked = Prefs.motionEnabled(this)
+        binding.switchPerson.isChecked = Prefs.personEnabled(this)
+        binding.btnProximity.text = "Yakınlık: %${Prefs.proximityPercent(this)}"
+        val camId = Prefs.cameraId(this)
+        binding.btnCamera.text = if (camId.isBlank()) "Kamera: Otomatik" else "Kamera: #$camId"
         binding.tvEvents.text = Prefs.events(this).ifBlank { "Henüz olay yok." }
         binding.tvTopic.text = Prefs.topic(this)
         binding.tvVersion.text = "v${UpdateManager.currentVersionName(this)} (${UpdateManager.currentVersionCode(this)})"

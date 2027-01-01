@@ -215,12 +215,46 @@
                     android:text="Kamera ile hareket algıla"
                     android:textColor="@color/text" />
 
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchPerson"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Kişi algıla ve yaklaşınca tetikle"
+                    android:textColor="@color/text" />
+
                 <TextView
                     style="@style/Widget.Nobetci.Body"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Nöbet sırasında arka kamera düşük kare hızında taranır. Hareket tetiklenince fotoğraf SD karta kaydedilir ve ntfy uyarısı gönderilir. Kişi/yakınlık algılama sonraki sürümde." />
+                    android:text="Kişi algılama açıkken tetik, kameraya yaklaşan kişi (TFLite) olduğunda çalışır; kutu alanı yakınlık eşiğini geçince fotoğraf SD karta kaydedilir ve ntfy uyarısı gönderilir. Kapalıyken hareket algılama kullanılır." />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnProximity"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Yakınlık: %8"
+                        app:cornerRadius="14dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnCamera"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:text="Kamera: Otomatik"
+                        app:cornerRadius="14dp" />
+                </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

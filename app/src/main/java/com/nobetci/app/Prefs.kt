@@ -12,6 +12,9 @@ object Prefs {
     private const val KEY_TOPIC = "ntfy_topic"
     private const val KEY_GUARD_ENABLED = "guard_enabled"
     private const val KEY_MOTION_ENABLED = "motion_enabled"
+    private const val KEY_PERSON_ENABLED = "person_enabled"
+    private const val KEY_PROXIMITY_PERCENT = "proximity_percent"
+    private const val KEY_CAMERA_ID = "camera_id"
     private const val KEY_STORAGE_TREE = "storage_tree_uri"
     private const val KEY_EVENTS = "events"
     private const val TOPIC_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -46,6 +49,23 @@ object Prefs {
     fun motionEnabled(context: Context): Boolean = p(context).getBoolean(KEY_MOTION_ENABLED, true)
     fun setMotionEnabled(context: Context, value: Boolean) {
         p(context).edit().putBoolean(KEY_MOTION_ENABLED, value).apply()
+    }
+
+    fun personEnabled(context: Context): Boolean = p(context).getBoolean(KEY_PERSON_ENABLED, true)
+    fun setPersonEnabled(context: Context, value: Boolean) {
+        p(context).edit().putBoolean(KEY_PERSON_ENABLED, value).apply()
+    }
+
+    /** Kişi kutusunun kare alanına oranı bu yüzdeyi geçerse "yakın" sayılır. */
+    fun proximityPercent(context: Context): Int = p(context).getInt(KEY_PROXIMITY_PERCENT, 8).coerceIn(1, 100)
+    fun setProximityPercent(context: Context, value: Int) {
+        p(context).edit().putInt(KEY_PROXIMITY_PERCENT, value.coerceIn(1, 100)).apply()
+    }
+
+    /** Boş = otomatik (varsayılan arka kamera). Doluysa Camera2 kamera kimliği. */
+    fun cameraId(context: Context): String = p(context).getString(KEY_CAMERA_ID, "") ?: ""
+    fun setCameraId(context: Context, value: String) {
+        p(context).edit().putString(KEY_CAMERA_ID, value).apply()
     }
 
     fun storageTreeUri(context: Context): String? = p(context).getString(KEY_STORAGE_TREE, null)
