@@ -47,7 +47,9 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, os, urllib.request
-          body = open('build.log', encoding='utf-8', errors='replace').read()[-6000:]
+          lines = open('build.log', encoding='utf-8', errors='replace').read().splitlines()
+          picked = [l for l in lines if l.startswith('e: ') or 'error:' in l or l.startswith('FAILURE') or l.startswith('* What went wrong')]
+          body = '\n'.join(picked[:120]) if picked else '\n'.join(lines[-60:])
           data = json.dumps({'title': 'CI build failure', 'body': '```\n' + body + '\n```'}).encode()
           req = urllib.request.Request('https://api.github.com/repos/Onur2x/nobetci2/issues', data=data, headers={'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN'], 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json'})
           print(urllib.request.urlopen(req).status)
