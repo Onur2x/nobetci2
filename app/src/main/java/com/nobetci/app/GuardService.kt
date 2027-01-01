@@ -59,10 +59,17 @@ class GuardService : Service(), LifecycleOwner {
     companion object {
         private const val TAG = "GuardService"
         const val ACTION_START = "com.nobetci.app.action.START"
+        const val ACTION_START_AUTO = "com.nobetci.app.action.START_AUTO"
+        const val ACTION_STOP = "com.nobetci.app.action.STOP"
+        const val ACTION_SILENCE = "com.nobetci.app.action.SILENCE"
+        const val ACTION_WATCHDOG = "com.nobetci.app.action.WATCHDOG"
         const val ACTION_RELOAD_CAMERA = "com.nobetci.app.action.RELOAD_CAMERA"
         const val ACTION_EVENT = "com.nobetci.app.action.EVENT"
         const val NOTIF_ID = 1001
         const val ALERT_NOTIF_ID = 1002
+        private const val WATCHDOG_REQUEST = 2003
+        private const val WATCHDOG_INTERVAL_MS = 15 * 60 * 1000L
+        private const val ALARM_SECONDS = 20
         private const val COOLDOWN_MS = 30_000L
         private const val CAMERA_DWELL_MS = 2_000L
         private const val PERSON_INTERVAL_MS = 1_500L
@@ -131,6 +138,7 @@ class GuardService : Service(), LifecycleOwner {
 
         isRunning = true
         acquireWakeLock()
+        scheduleWatchdog()
         ensureForeground()
     }
 
@@ -138,11 +146,38 @@ class GuardService : Service(), LifecycleOwner {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_STOP -> {
+                Prefs.setGuardEnabled(this, false)
+                Prefs.setGuardSource(this, "")
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_SILENCE -> {
+                AlarmPlayer.stop()
+                updateNotification(activeNotificationText())
+                return START_STICKY
+            }
+            ACTION_WATCHDOG -> {
+                // AlarmManager her 15 dakikada bir ses verir; nöbet kapalıysa servisi kapat.
+                if (!Prefs.guardEnabled(this)) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                if (!cameraBound && !transitioning && Prefs.motionEnabled(this)) startCamera()
+                return START_STICKY
+            }
             ACTION_RELOAD_CAMERA -> {
                 stopCamera()
                 if (Prefs.motionEnabled(this)) startCamera() else updateNotification("Hareket algılama kapalı")
             }
+            ACTION_START_AUTO -> {
+                Prefs.setGuardEnabled(this, true)
+                if (Prefs.guardSource(this).isBlank()) Prefs.setGuardSource(this, Prefs.SOURCE_AUTO)
+                if (Prefs.motionEnabled(this)) startCamera() else updateNotification("Nöbet aktif • hareket algılama kapalı")
+            }
             else -> {
+                // ACTION_START (elle) ya da START_STICKY sonrası intent'siz yeniden başlatma
+                if (intent?.action == ACTION_START) Prefs.setGuardSource(this, Prefs.SOURCE_MANUAL)
                 Prefs.setGuardEnabled(this, true)
                 if (Prefs.motionEnabled(this)) startCamera() else updateNotification("Nöbet aktif • hareket algılama kapalı")
             }
@@ -170,6 +205,8 @@ class GuardService : Service(), LifecycleOwner {
 
     override fun onDestroy() {
         isRunning = false
+        cancelWatchdog()
+        AlarmPlayer.stop()
         stopCamera()
         clipExecutor.shutdown()
         scope.cancel()
@@ -201,6 +238,42 @@ class GuardService : Service(), LifecycleOwner {
         } catch (_: Throwable) {
         }
         wakeLock = null
+    }
+
+    /**
+     * Bekçi alarmı: nöbet sürerken 15 dakikada bir AlarmManager servise ses verir; servis
+     * öldürülmüşse yeniden başlar, kamera kopmuşsa yeniden bağlanır. Nöbet durunca iptal edilir.
+     */
+    private fun scheduleWatchdog() {
+        try {
+            val am = getSystemService(AlarmManager::class.java) ?: return
+            val pending = PendingIntent.getService(
+                this, WATCHDOG_REQUEST,
+                Intent(this, GuardService::class.java).setAction(ACTION_WATCHDOG),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            am.setInexactRepeating(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime() + WATCHDOG_INTERVAL_MS,
+                WATCHDOG_INTERVAL_MS,
+                pending
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Bekçi alarmı kurulamadı", t)
+        }
+    }
+
+    private fun cancelWatchdog() {
+        try {
+            val am = getSystemService(AlarmManager::class.java) ?: return
+            val pending = PendingIntent.getService(
+                this, WATCHDOG_REQUEST,
+                Intent(this, GuardService::class.java).setAction(ACTION_WATCHDOG),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            am.cancel(pending)
+        } catch (_: Throwable) {
+        }
     }
 
     // ----- Bildirimler -----
@@ -275,6 +348,15 @@ class GuardService : Service(), LifecycleOwner {
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setAutoCancel(true)
                 .setContentIntent(contentIntent())
+                .addAction(
+                    0,
+                    "Alarmı sustur",
+                    PendingIntent.getService(
+                        this, 1002,
+                        Intent(this, GuardService::class.java).setAction(ACTION_SILENCE),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                )
                 .build()
             val nm = getSystemService(NotificationManager::class.java)
             nm?.notify(ALERT_NOTIF_ID, notification)
@@ -581,6 +663,9 @@ class GuardService : Service(), LifecycleOwner {
         val ntfyTitle = if (person) "Nobetci: Kisi algilandi" else "Nobetci: Hareket algilandi"
         val detail = if (person) "Kisi algilandi (kutu alani %$percent)." else "Hareket algilandi."
         updateNotification("$kind algılandı • kayıt alınıyor")
+        if (Prefs.alarmEnabled(this)) {
+            AlarmPlayer.start(this, ALARM_SECONDS)
+        }
 
         val clipOn = Prefs.clipEnabled(this)
         if (clipOn) {

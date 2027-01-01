@@ -6,15 +6,24 @@ import android.content.Intent
 import android.util.Log
 import androidx.core.content.ContextCompat
 
-/** Cihaz açıldığında / paket güncellendiğinde nöbet açıksa servisi geri başlatır. */
+/**
+ * Cihaz açıldığında / paket güncellendiğinde:
+ * - Otomatik nöbet açıksa gözcü servisini başlatır (ekran durumuna göre nöbeti kendi yönetir).
+ * - Değilse ve nöbet elle açık bırakılmışsa GuardService'i geri başlatır.
+ */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (!Prefs.guardEnabled(context)) return
         try {
+            if (Prefs.autoGuard(context)) {
+                val auto = Intent(context, AutoGuardService::class.java).setAction(AutoGuardService.ACTION_START)
+                ContextCompat.startForegroundService(context, auto)
+                return
+            }
+            if (!Prefs.guardEnabled(context)) return
             val service = Intent(context, GuardService::class.java).setAction(GuardService.ACTION_START)
             ContextCompat.startForegroundService(context, service)
         } catch (t: Throwable) {
-            Log.w("BootReceiver", "Nöbet servisi açılışta başlatılamadı", t)
+            Log.w("BootReceiver", "Servis açılışta başlatılamadı", t)
         }
     }
 }

@@ -77,6 +77,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnStart.setOnClickListener {
             Prefs.setGuardEnabled(this, true)
+            Prefs.setGuardSource(this, Prefs.SOURCE_MANUAL)
             try {
                 val service = Intent(this, GuardService::class.java).setAction(GuardService.ACTION_START)
                 ContextCompat.startForegroundService(this, service)
@@ -89,6 +90,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnStop.setOnClickListener {
             Prefs.setGuardEnabled(this, false)
+            Prefs.setGuardSource(this, "")
             stopService(Intent(this, GuardService::class.java))
             binding.root.postDelayed({ refreshUi() }, 400)
         }
@@ -183,6 +185,44 @@ class MainActivity : AppCompatActivity() {
             refreshUi()
         }
 
+        binding.switchAlarm.setOnCheckedChangeListener { _, checked ->
+            Prefs.setAlarmEnabled(this, checked)
+            if (!checked) AlarmPlayer.stop()
+            refreshUi()
+        }
+
+        binding.switchAuto.setOnCheckedChangeListener { _, checked ->
+            Prefs.setAutoGuard(this, checked)
+            if (checked) {
+                try {
+                    ContextCompat.startForegroundService(
+                        this,
+                        Intent(this, AutoGuardService::class.java).setAction(AutoGuardService.ACTION_START)
+                    )
+                } catch (t: Throwable) {
+                    Prefs.setAutoGuard(this, false)
+                    Toast.makeText(this, "Otomatik nöbet başlatılamadı: ${t.message}", Toast.LENGTH_LONG).show()
+                    binding.switchAuto.isChecked = false
+                }
+            } else {
+                stopService(Intent(this, AutoGuardService::class.java))
+                if (Prefs.guardSource(this) == Prefs.SOURCE_AUTO && GuardService.isRunning) {
+                    Prefs.setGuardEnabled(this, false)
+                    Prefs.setGuardSource(this, "")
+                    stopService(Intent(this, GuardService::class.java))
+                }
+            }
+            binding.root.postDelayed({ refreshUi() }, 500)
+        }
+
+        binding.btnAutoDelay.setOnClickListener {
+            showAutoDelayPicker()
+        }
+
+        binding.btnProbe.setOnClickListener {
+            showVehicleProbe()
+        }
+
         binding.btnProximity.setOnClickListener {
             showProximityPicker()
         }
@@ -220,6 +260,39 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton("Vazgeç", null)
             .show()
+    }
+
+    private fun showAutoDelayPicker() {
+        val values = intArrayOf(15, 45, 90, 180)
+        val labels = arrayOf(
+            "15 saniye — ekran kapanınca hemen say",
+            "45 saniye — önerilen (yanlışlıkla ekran kapanmalarını eler)",
+            "90 saniye — daha temkinli",
+            "3 dakika — başüniye tam uykuya geçince"
+        )
+        val current = Prefs.autoDelaySec(this)
+        val checked = values.indexOfFirst { it >= current }.let { if (it < 0) 1 else it }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Otomatik nöbet gecikmesi")
+            .setSingleChoiceItems(labels, checked) { dialog, which ->
+                Prefs.setAutoDelaySec(this, values[which])
+                dialog.dismiss()
+                refreshUi()
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
+
+    private fun showVehicleProbe() {
+        val result = VehicleProbe.probe(this)
+        val text = VehicleProbe.describe(result)
+        Prefs.addEvent(this, "Araç sinyali yoklaması: ${result.classes.size} sınıf, ${result.permissions.count { it.second }} izin açık")
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Araç sinyali yoklaması")
+            .setMessage(text)
+            .setPositiveButton("Tamam", null)
+            .show()
+        refreshUi()
     }
 
     private fun showCameraPicker() {
@@ -449,18 +522,24 @@ class MainActivity : AppCompatActivity() {
     private fun refreshUi() {
         if (!::binding.isInitialized) return
         val running = GuardService.isRunning
+        val autoGuard = Prefs.autoGuard(this)
         if (running) {
-            binding.tvStatus.text = "NÖBET AKTİF"
+            val autoSource = Prefs.guardSource(this) == Prefs.SOURCE_AUTO
+            binding.tvStatus.text = if (autoSource) "OTOMATİK NÖBET AKTİF" else "NÖBET AKTİF"
             binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.success))
             binding.tvStatusDetail.text =
-                "Servis arka planda çalışıyor. Hareket algılama: " +
+                (if (autoSource) "Araç kapandığı için otomatik başladı; ekran yanınca (araç açılınca) kendiliğinden biter. " else "Elle başlatıldı. ") +
+                "Hareket algılama: " +
                 (if (Prefs.motionEnabled(this)) "açık" else "kapalı") +
                 ". Uygulamayı kapatsan veya ekranı kilitlesen bile nöbet sürer."
         } else {
             binding.tvStatus.text = "NÖBET BEKLEMEDE"
             binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.text_muted))
-            binding.tvStatusDetail.text =
-                "Nöbet henüz başlamadı. Başlattığında servis arka planda çalışır. Araç kapanınca otomatik nöbete geçme (araç sinyalleri) sonraki adımda (0.5) eklenecek."
+            binding.tvStatusDetail.text = if (autoGuard) {
+                "Otomatik nöbet açık: ekran kapanınca ${Prefs.autoDelaySec(this)} saniye sonra nöbet kendiliğinden başlar, ekran yanınca biter. Elle de başlatabilirsin."
+            } else {
+                "Nöbet henüz başlamadı. Başlattığında servis arka planda çalışır."
+            }
         }
         binding.btnStart.isEnabled = !running
         binding.btnStop.isEnabled = running
@@ -487,6 +566,9 @@ class MainActivity : AppCompatActivity() {
         binding.switchPerson.isChecked = Prefs.personEnabled(this)
         binding.btnProximity.text = "Yakınlık: %${Prefs.proximityPercent(this)}"
         binding.switchClip.isChecked = Prefs.clipEnabled(this)
+        binding.switchAlarm.isChecked = Prefs.alarmEnabled(this)
+        binding.switchAuto.isChecked = autoGuard
+        binding.btnAutoDelay.text = "Gecikme: ${Prefs.autoDelaySec(this)} sn"
         val camIds = Prefs.cameraIds(this)
         binding.btnCamera.text = when {
             camIds.isEmpty() -> "Kamera: Otomatik"

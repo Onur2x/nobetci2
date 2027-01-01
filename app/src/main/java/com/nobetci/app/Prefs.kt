@@ -17,7 +17,13 @@ object Prefs {
     private const val KEY_CAMERA_ID = "camera_id"
     private const val KEY_CAMERA_IDS = "camera_ids"
     private const val KEY_CLIP_ENABLED = "clip_enabled"
+    private const val KEY_AUTO_GUARD = "auto_guard"
+    private const val KEY_AUTO_DELAY = "auto_delay"
+    private const val KEY_ALARM_ENABLED = "alarm_enabled"
+    private const val KEY_GUARD_SOURCE = "guard_source"
     private const val KEY_STORAGE_TREE = "storage_tree_uri"
+    const val SOURCE_MANUAL = "manual"
+    const val SOURCE_AUTO = "auto"
     private const val KEY_EVENTS = "events"
     private const val TOPIC_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 
@@ -93,6 +99,32 @@ object Prefs {
     fun clipEnabled(context: Context): Boolean = p(context).getBoolean(KEY_CLIP_ENABLED, true)
     fun setClipEnabled(context: Context, value: Boolean) {
         p(context).edit().putBoolean(KEY_CLIP_ENABLED, value).apply()
+    }
+
+    /**
+     * Otomatik nöbet: ekran kapanınca (araç kapanınca) nöbet kendiliğinden başlar,
+     * ekran yanınca (araç açılınca) otomatik başlamış nöbet biter.
+     */
+    fun autoGuard(context: Context): Boolean = p(context).getBoolean(KEY_AUTO_GUARD, false)
+    fun setAutoGuard(context: Context, value: Boolean) {
+        p(context).edit().putBoolean(KEY_AUTO_GUARD, value).apply()
+    }
+
+    /** Ekran kapandıktan sonra otomatik nöbetin başlaması için beklenecek saniye. */
+    fun autoDelaySec(context: Context): Int = p(context).getInt(KEY_AUTO_DELAY, 45).coerceIn(5, 600)
+    fun setAutoDelaySec(context: Context, value: Int) {
+        p(context).edit().putInt(KEY_AUTO_DELAY, value.coerceIn(5, 600)).apply()
+    }
+
+    fun alarmEnabled(context: Context): Boolean = p(context).getBoolean(KEY_ALARM_ENABLED, false)
+    fun setAlarmEnabled(context: Context, value: Boolean) {
+        p(context).edit().putBoolean(KEY_ALARM_ENABLED, value).apply()
+    }
+
+    /** Nöbeti kim başlattı: "manual" (kullanıcı) ya da "auto" (otomatik nöbet). */
+    fun guardSource(context: Context): String = p(context).getString(KEY_GUARD_SOURCE, "") ?: ""
+    fun setGuardSource(context: Context, value: String) {
+        p(context).edit().putString(KEY_GUARD_SOURCE, value).apply()
     }
 
     fun storageTreeUri(context: Context): String? = p(context).getString(KEY_STORAGE_TREE, null)

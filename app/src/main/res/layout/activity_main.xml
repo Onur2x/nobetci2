@@ -79,7 +79,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
                     android:lineSpacingExtra="2dp"
-                    android:text="Nöbet henüz başlamadı. Başlattığında servis arka planda çalışır; araç kapanıp kapılar kilitlenince otomatik nöbete geçilecek." />
+                    android:text="Nöbet henüz başlamadı. Başlattığında servis arka planda çalışır; otomatik nöbet açıksa ekran kapanınca kendiliğinden başlar." />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -103,6 +103,74 @@
                         android:layout_marginStart="10dp"
                         android:layout_weight="1"
                         android:text="Durdur"
+                        app:cornerRadius="14dp" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Otomatik nöbet -->
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.Nobetci.Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    style="@style/Widget.Nobetci.CardTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Otomatik Nöbet" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchAuto"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:text="Araç kapanınca otomatik nöbete gir"
+                    android:textColor="@color/text" />
+
+                <TextView
+                    style="@style/Widget.Nobetci.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Açıkken başüniye ekranı kapanınca (araç kapanıp kilitlenince) seçilen bekleme süresi sonunda nöbet kendiliğinden başlar; ekran yanınca (araç açılınca) otomatik başlamış nöbet biter. Uygulama açılışta kendini geri getirir, 15 dakikada bir bekçi kontrolü yapılır. Elle başlattığın nöbeti ekran yanması durdurmaz." />
+
+                <TextView
+                    style="@style/Widget.Nobetci.Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="BYD araç verileri (kapı kilidi, kontak, vites) üçüncü taraf uygulamalara kapalıdır; bu yüzden şimdilik ekran aç/kapa sinyali kullanılır. Aşağıdaki yoklama cihazında araç sınıflarının/izinlerin açık olup olmadığını gösterir; açıksa sonraki sürümde gerçek araç sinyalleri bağlanır." />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAutoDelay"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Gecikme: 45 sn"
+                        app:cornerRadius="14dp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnProbe"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:text="Araç sinyali yokla"
                         app:cornerRadius="14dp" />
                 </LinearLayout>
             </LinearLayout>
@@ -229,6 +297,14 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:text="Olay klibi kaydet (ön 15 sn + sonra 30 sn)"
+                    android:textColor="@color/text" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchAlarm"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Yerel alarm çal (20 sn ses + titreşim)"
                     android:textColor="@color/text" />
 
                 <TextView
@@ -468,7 +544,7 @@
                         style="@style/Widget.Nobetci.Body"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="v0.4.0" />
+                        android:text="v0.5.0" />
                 </LinearLayout>
 
                 <TextView

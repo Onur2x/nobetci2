@@ -2,7 +2,7 @@
 
 BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve telefonda **PWA** kontrol/uyarı paneli.
 
-> Durum: erken sürüm (`0.4.0`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, **TFLite kişi algılama + yakınlık tetiği**, çoklu kamera 360° taraması, **olay klibi (ön 15 sn + sonra 30 sn, 1 fps kare dizisi)**, 2x2 360° mozaik fotoğraf, SD kart yönetimi (eski klipleri silme) ve uygulama içi otomatik güncelleme içerir.
+> Durum: erken sürüm (`0.5.0`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, **TFLite kişi algılama + yakınlık tetiği**, çoklu kamera 360° taraması, **olay klibi (ön 15 sn + sonra 30 sn, 1 fps kare dizisi)**, 2x2 360° mozaik fotoğraf, SD kart yönetimi, **ekran kapanınca otomatik nöbet + yerel alarm (20 sn ses + titreşim + "Alarmı sustur")**, 15 dakikalık bekçi alarmı, BYD araç sinyali yoklaması ve uygulama içi otomatik güncelleme içerir.
 
 ## Yol haritası
 
@@ -11,9 +11,11 @@ BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve
 | **0.1** | Kurulum/ayarlar ekranı, ntfy konusu, test bildirimi, ön plan servisi, pil muafiyeti, açılışta yeniden başlama, hareket algılama, fotoğraf kaydı, ntfy'ye fotoğraflı uyarı |
 | **0.2** | Uygulama içi güncelleme (GitHub sürümünden otomatik kontrol, APK indirip kurulum ekranı açma), imzalı release APK |
 | **0.3** | TFLite (EfficientDet-Lite0) kişi algılama, kutu boyutuna göre yakınlık eşiği (%4/%8/%15), kişi tetiği; kamera seçiciyle araçtaki diğer kamera kimliklerini deneme |
-| **0.4 (bu sürüm)** | Çoklu kamera 360° taraması (seçilen kameralar sırayla ~2 sn), olay klibi (ön 15 sn + sonra 30 sn, 1 fps JPEG kare dizisi + clip.json), 2x2 mozaik uyarı fotoğrafı, SD kart yönetimi (en yeni 100 klip / 300 JPEG tutulur, eskiler silinir), APK arm64-v8a ile küçültüldü |
-| **0.5** | Araç kapalıyken otomatik nöbet (BYD araç sinyalleri: kapı kilidi/kontak), yerel alarm |
+| **0.4** | Çoklu kamera 360° taraması (seçilen kameralar sırayla ~2 sn), olay klibi (ön 15 sn + sonra 30 sn, 1 fps JPEG kare dizisi + clip.json), 2x2 mozaik uyarı fotoğrafı, SD kart yönetimi (en yeni 100 klip / 300 JPEG tutulur, eskiler silinir), APK arm64-v8a ile küçültüldü |
+| **0.5 (bu sürüm)** | Otomatik nöbet: ekran kapanınca (araç kapanıp kilitlenince) bekleme süresi sonunda nöbet kendiliğinden başlar, ekran yanınca (araç açılınca) otomatik başlamış nöbet biter; hafif gözcü servisi (`AutoGuardService`), açılışta/alarmda geri gelme, 15 dakikalık `AlarmManager` bekçisi; yerel alarm (20 sn alarm sesi + titreşim, bildirimden "Alarmı sustur"); BYD araç sinyali yoklaması (erişim varsa sonraki sürümde kapı kilidi/kontak sinyalleri) |
 | **1.0** | VPS + tam PWA: uzaktan klip izleme, canlı yayın, Web Push |
+
+> Not: Otomatik nöbet şimdilik **ekran aç/kapa** sinyaliyle çalışır; BYD araç verileri (kapı kilidi, kontak, vites) imza/yetkili izin gerektirdiğinden üçüncü taraf uygulamalara genelde kapalıdır. Uygulamadaki **Araç sinyali yokla** cihazda `android.hardware.bydauto.*` sınıflarının/izinlerinin açık olup olmadığını raporlar; açıksa gerçek araç sinyalleri sonraki sürümde bağlanır. Ekranın araç çalışırken kapatılması (ör. ekranı kapat düğmesi) otomatik nöbeti yanlışlıkla başlatabilir; bu yüzden bekleme süresi (varsayılan 45 sn) vardır ve varsayılan olarak otomatik nöbet kapalıdır.
 
 > Not: 0.4'te 360° tarama, kameraların sırayla gezilmesiyle yapılır (aynı anda dört kamera akışı Android'de cihaz/çip desteğine bağlıdır ve DiLink'te garanti değildir). Klip, oynatıcı gerektirmeyen 1 fps kare dizisidir (`Nobetci/clips/clip_<tarih>/f_0000_camX.jpg ...` + `clip.json`); ileride MP4 kodlayıcı eklenebilir.
 
@@ -37,9 +39,11 @@ Her push'ta GitHub Actions imzalı release APK üretir, `nobetci.apk` adıyla s�
 3. Uygulamada **Test bildirimi gönder** ile akışı dene.
 4. **İzinler ve Kalıcılık**: bildirim izni, kamera izni, pil optimizasyonu muafiyeti ve istersen SD kart klasörünü seç.
 5. **Algılama**: "Kamera ile hareket algıla" ve "Kişi algıla ve yaklaşınca tetikle" açık olsun. **Kamera** butonundan hangi kameraların taranacağını seç (aynı anda dört yön için hepsini seç → sırayla döner). **Olay klibi** açık olsun.
-6. **Nöbeti Başlat**'a bas. Servis ön plan bildirimiyle çalışır; ekran kapansa da sürer.
-7. Tetikte: tam kare fotoğraf + 2x2 mozaik `Nobetci/` klasörüne, klip `Nobetci/clips/clip_<tarih>/` altına yazılır; yerel uyarı bildirimi çıkar ve ntfy'ye ekli uyarı gider (birden fazla kamera seçiliyse ek mozaiktir).
-8. Eski kayıtlar otomatik silinir: en yeni 100 klip ve 300 JPEG tutulur.
+6. İstersen **Otomatik Nöbet** kartında "Araç kapanınca otomatik nöbete gir" anahtarını aç ve gecikmeyi seç (15/45/90/180 sn). Açıkken uygulama ekranı kapanınca nöbeti kendisi başlatır (bildirim: "Nöbetci otomatik nöbet"), ekran yanınca durdurur. **Araç sinyali yokla** ile cihazında BYD araç verisine erişim olup olmadığına bak.
+7. **Algılama** kartında istersen "Yerel alarm çal" anahtarını aç: tetikte 20 sn alarm sesi + titreşim çalar; uyarı bildirimindeki **Alarmı sustur** ile susar.
+8. **Nöbeti Başlat**'a bas (otomatik nöbet açıksa buna gerek yok). Servis ön plan bildirimiyle çalışır; ekran kapansa da sürer.
+9. Tetikte: tam kare fotoğraf + 2x2 mozaik `Nobetci/` klasörüne, klip `Nobetci/clips/clip_<tarih>/` altına yazılır; yerel uyarı bildirimi çıkar ve ntfy'ye ekli uyarı gider (birden fazla kamera seçiliyse ek mozaiktir).
+10. Eski kayıtlar otomatik silinir: en yeni 100 klip ve 300 JPEG tutulur.
 
 ## Notlar ve sınırlar
 
