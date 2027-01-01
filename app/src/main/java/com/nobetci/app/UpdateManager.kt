@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
 object UpdateManager {
     private const val API_URL = "https://api.github.com/repos/Onur2x/nobetci2/releases/latest"
     private const val ASSET_NAME = "nobetci.apk"
-    private const val TAG_BUILD_REGEX = Regex("""-b(\d+)$""")
+    private val TAG_BUILD_REGEX = Regex("""-b(\d+)$""")
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
