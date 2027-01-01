@@ -2,7 +2,7 @@
 
 BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve telefonda **PWA** kontrol/uyarı paneli.
 
-> Durum: erken sürüm (`0.6.1`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, **TFLite kişi algılama + yakınlık tetiği**, çoklu kamera 360° taraması, **olay klibi (ön 15 sn + sonra 30 sn, 1 fps kare dizisi)**, 2x2 360° mozaik fotoğraf, SD kart yönetimi, **ekran kapanınca otomatik nöbet + yerel alarm (20 sn ses + titreşim + "Alarmı sustur")**, 15 dakikalık bekçi alarmı, BYD araç sinyali yoklaması, uygulama içi otomatik güncelleme ve **sunucusuz canlı PWA paneli** (GitHub Pages) içerir.
+> Durum: erken sürüm (`0.6.2`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, **TFLite kişi algılama + yakınlık tetiği**, çoklu kamera 360° taraması, **olay klibi (ön 15 sn + sonra 30 sn, 1 fps kare dizisi)**, 2x2 360° mozaik fotoğraf, SD kart yönetimi, **ekran kapanınca otomatik nöbet + yerel alarm (20 sn ses + titreşim + "Alarmı sustur")**, 15 dakikalık bekçi alarmı, BYD araç sinyali yoklaması, uygulama içi otomatik güncelleme ve **sunucusuz canlı PWA paneli** (GitHub Pages) içerir.
 
 ## Yol haritası
 
@@ -14,7 +14,8 @@ BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve
 | **0.4** | Çoklu kamera 360° taraması (seçilen kameralar sırayla ~2 sn), olay klibi (ön 15 sn + sonra 30 sn, 1 fps JPEG kare dizisi + clip.json), 2x2 mozaik uyarı fotoğrafı, SD kart yönetimi (en yeni 100 klip / 300 JPEG tutulur, eskiler silinir), APK arm64-v8a ile küçültüldü |
 | **0.5** | Otomatik nöbet: ekran kapanınca (araç kapanıp kilitlenince) bekleme süresi sonunda nöbet kendiliğinden başlar, ekran yanınca (araç açılınca) otomatik başlamış nöbet biter; hafif gözcü servisi (`AutoGuardService`), açılışta/alarmda geri gelme, 15 dakikalık `AlarmManager` bekçisi; yerel alarm (20 sn alarm sesi + titreşim, bildirimden "Alarmı sustur"); BYD araç sinyali yoklaması (erişim varsa sonraki sürümde kapı kilidi/kontak sinyalleri) |
 | **0.6** | **Sunucusuz PWA paneli** (GitHub Pages, `pwa/`): telefon tarayıcısında/ana ekranda açılır, ntfy konusuna WebSocket ile abone olur, açıkken canlı uyarı + fotoğraf/360° mozaik gösterir, nöbet durumunu (başladı / 30 dk'lık kalp atışı / bitti) gösterir. Uygulama nöbet başlarken, bitince ve 30 dakikada bir ntfy'ye kısa durum mesajı yollar. |
-| **0.6.1 (bu sürüm)** | **Panele tek dokunuş:** Uyarı Kanalı'ndaki "Canlı paneli aç (PWA)" butonu tarayıcıyı konu gömülü bağlantıyla açar. ntfy'ye giden tüm mesajlarda (uyarı, durum, test) `Click` alanı panel bağlantısıdır; telefonda bildirime dokununca panel açılır ve konu otomatik bağlanır; panel konuyu hatırlar. |
+| **0.6.1** | **Panele tek dokunuş:** Uyarı Kanalı'ndaki "Canlı paneli aç (PWA)" butonu tarayıcıyı konu gömülü bağlantıyla açar. ntfy'ye giden tüm mesajlarda (uyarı, durum, test) `Click` alanı panel bağlantısıdır; telefonda bildirime dokununca panel açılır ve konu otomatik bağlanır; panel konuyu hatırlar. |
+| **0.6.2 (bu sürüm)** | **Güncelleme düzeltmesi:** Önbellekte kalan eski APK artık asla kurulmaz. İndirilen dosyanın sürüm kodu (build) GitHub'daki en son sürümle karşılaştırılır; yalnızca tam o build'e ait APK yeniden kullanılır, aksi hâlde en son sürüm baştan indirilir ve indirilen dosyanın build'i doğrulanır. |
 | **1.0** | VPS + tam PWA: uzaktan klip izleme, canlı yayın, Web Push |
 
 ### PWA paneli (sunucusuz)
@@ -35,7 +36,7 @@ Adres: **https://onur2x.github.io/nobetci2/**
 
 İlk kurulum: [son sürüm APK'yı indir](https://github.com/Onur2x/nobetci2/releases/latest/download/nobetci.apk) (Releases: https://github.com/Onur2x/nobetci2/releases).
 
-**Uygulama içi güncelleme:** Bir kez kurduktan sonra APK indirmene gerek yok. Nöbetci açılışta GitHub'daki en son sürümü kendisi kontrol eder; **Güncelleme** kartında "Yeni sürüm mevcut" yazarsa **İndir ve kur**'a dokun. İlk seferde Android "Bilinmeyen kaynaklardan uygulama yüklemeye izin ver" derse izni aç ve uygulamaya geri dön. APK uygulama içinde indirilir ve kurulum ekranı açılır; mevcut uygulamanın üzerine güncellenir.
+**Uygulama içi güncelleme:** Bir kez kurduktan sonra APK indirmene gerek yok. Nöbetci açılışta GitHub'daki en son sürümü kendisi kontrol eder; **Güncelleme** kartında "Yeni sürüm mevcut" yazarsa **İndir ve kur**'a dokun. İlk seferde Android "Bilinmeyen kaynaklardan uygulama yüklemeye izin ver" derse izni aç ve uygulamaya geri dön. APK uygulama içinde indirilir ve kurulum ekranı açılır; mevcut uygulamanın üzerine güncellenir. İndirilen APK'nın build'i en son sürümle eşleşmezse (yarım kalmış ya da eski bir indirme) dosya yok sayılır ve en son sürüm yeniden indirilir. Sürüm indirilmişse buton "Kur (build N)" yazar ve doğrudan kurulum ekranını açar.
 
 > Not: İlk APK'lar farklı bir anahtarla imzalanmıştı (v0.1.0 debug). Bu yüzden ilk imzalı sürümü kurmadan önce eski Nöbetci'yi bir kez kaldırman gerekebilir; sonraki tüm güncellemeler aynı anahtarla imzalandığından doğrudan üzerine kurulur.
 

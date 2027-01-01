@@ -91,9 +91,30 @@ object UpdateManager {
 
     fun pendingApk(context: Context): File = File(updateDir(context), "nobetci.apk")
 
+    /** Bir APK dosyasının içindeki sürüm kodunu (build numarası) okur; okunamazsa -1. */
+    fun apkVersionCode(context: Context, file: File): Long {
+        if (!file.exists() || file.length() < 100_000) return -1L
+        return try {
+            val info = context.packageManager.getPackageArchiveInfo(file.absolutePath, 0) ?: return -1L
+            if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+        } catch (t: Throwable) {
+            -1L
+        }
+    }
+
+    /**
+     * Önbellekte bekleyen APK yalnızca tam olarak istenen build'e aitse döner.
+     * Daha eski bir build'den kalan dosya asla kurulmaz; yerine yenisi indirilir.
+     */
+    fun pendingApkForBuild(context: Context, build: Int): File? {
+        val file = pendingApk(context)
+        return if (apkVersionCode(context, file) == build.toLong()) file else null
+    }
+
     suspend fun download(
         context: Context,
         apkUrl: String,
+        expectedBuild: Int,
         onProgress: (Int) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
@@ -138,6 +159,11 @@ object UpdateManager {
             if (!temp.renameTo(target)) {
                 temp.delete()
                 error("APK dosyası kaydedilemedi")
+            }
+            val downloadedBuild = apkVersionCode(context, target)
+            if (downloadedBuild != expectedBuild.toLong()) {
+                target.delete()
+                error("İndirilen APK sürümü beklenenden farklı (build $downloadedBuild, beklenen $expectedBuild)")
             }
             target
         }

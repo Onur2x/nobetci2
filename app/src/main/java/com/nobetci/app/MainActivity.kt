@@ -423,7 +423,12 @@ class MainActivity : AppCompatActivity() {
             latestRelease = info
             val current = UpdateManager.currentVersionCode(this@MainActivity)
             if (info.build > current) {
-                setUpdateStatus("Yeni sürüm mevcut: v${info.versionName} (build ${info.build}). İndirmek için dokun.")
+                val ready = UpdateManager.pendingApkForBuild(this@MainActivity, info.build) != null
+                if (ready) {
+                    setUpdateStatus("Yeni sürüm indirildi: v${info.versionName} (build ${info.build}). Kurmak için dokun.")
+                } else {
+                    setUpdateStatus("Yeni sürüm mevcut: v${info.versionName} (build ${info.build}). İndirmek için dokun.")
+                }
             } else {
                 setUpdateStatus("Uygulama güncel (v${info.versionName}, build ${info.build}).")
             }
@@ -442,16 +447,21 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val current = UpdateManager.currentVersionCode(this)
-        val hasUpdate = info.build > current || UpdateManager.pendingApk(this).exists()
+        val hasUpdate = info.build > current
+        val pending = if (hasUpdate) UpdateManager.pendingApkForBuild(this, info.build) else null
         binding.btnInstallUpdate.visibility = if (hasUpdate) View.VISIBLE else View.GONE
         binding.btnInstallUpdate.isEnabled = hasUpdate && !updateDownloading
-        binding.btnInstallUpdate.text = if (updateDownloading) "İndiriliyor…" else "İndir ve kur"
+        binding.btnInstallUpdate.text = when {
+            updateDownloading -> "İndiriliyor…"
+            pending != null -> "Kur (build ${info.build})"
+            else -> "İndir ve kur"
+        }
     }
 
     private fun performUpdate() {
         if (updateDownloading) return
         val info = latestRelease ?: return
-        if (info.build <= UpdateManager.currentVersionCode(this) && !UpdateManager.pendingApk(this).exists()) {
+        if (info.build <= UpdateManager.currentVersionCode(this)) {
             return
         }
         if (!UpdateManager.canInstallPackages(this)) {
@@ -460,8 +470,11 @@ class MainActivity : AppCompatActivity() {
             UpdateManager.openInstallPermissionSettings(this)
             return
         }
-        val existing = UpdateManager.pendingApk(this)
-        if (existing.exists() && existing.length() > 100_000) {
+        // Yalnızca tam olarak bu build'e ait, daha önce indirilmiş APK yeniden kullanılır.
+        // Daha eski bir sürümden kalan dosya asla kurulmaz; en son sürüm yeniden indirilir.
+        val existing = UpdateManager.pendingApkForBuild(this, info.build)
+        if (existing != null) {
+            setUpdateStatus("İndirilmiş sürüm kuruluyor (build ${info.build})…")
             if (UpdateManager.install(this, existing)) {
                 setUpdateStatus("Kurulum ekranı açıldı. Güncellemeyi onayla.")
             } else {
@@ -474,7 +487,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnCheckUpdate.isEnabled = false
         setUpdateStatus("İndiriliyor… %0")
         lifecycleScope.launch {
-            val result = UpdateManager.download(this@MainActivity, info.apkUrl) { percent ->
+            val result = UpdateManager.download(this@MainActivity, info.apkUrl, info.build) { percent ->
                 runOnUiThread { if (updateDownloading) setUpdateStatus("İndiriliyor… %$percent") }
             }
             updateDownloading = false
