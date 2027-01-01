@@ -325,9 +325,12 @@ class MainActivity : AppCompatActivity() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             binding.btnCamera.isEnabled = true
+            var cameraXCount = 0
             val entries: List<Pair<String, String>> = try {
                 val provider = future.get()
-                provider.availableCameraInfos.mapNotNull { info ->
+                val infos = provider.availableCameraInfos
+                cameraXCount = infos.size
+                infos.mapNotNull { info ->
                     try {
                         val id = Camera2CameraInfo.from(info).cameraId
                         val facing = when (info.lensFacing) {
@@ -345,7 +348,23 @@ class MainActivity : AppCompatActivity() {
                 emptyList()
             }
             if (entries.isEmpty()) {
-                Toast.makeText(this, "Kamera bulunamadı", Toast.LENGTH_SHORT).show()
+                // Neden görünmediğini tanıla: Camera2 listesi, legacy API, izin ve açma denemesi.
+                binding.btnCamera.text = "Kamera: tanılanıyor…"
+                CameraProbe.probe(this, cameraXCount) { report ->
+                    binding.btnCamera.isEnabled = true
+                    Prefs.addEvent(this, "Kamera tanılama: " + report.replace('\n', ' ').take(300))
+                    refreshUi()
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle("Kamera bulunamadı — tanılama")
+                        .setMessage(report)
+                        .setPositiveButton("Tamam", null)
+                        .setNeutralButton("Kopyala") { _, _ ->
+                            val cm = getSystemService(ClipboardManager::class.java)
+                            cm?.setPrimaryClip(ClipData.newPlainText("Kamera tanılama", report))
+                            Toast.makeText(this, "Tanılama raporu kopyalandı", Toast.LENGTH_SHORT).show()
+                        }
+                        .show()
+                }
                 refreshUi()
                 return@addListener
             }

@@ -477,6 +477,14 @@ class GuardService : Service(), LifecycleOwner {
                         null
                     }
                 }
+                if (available.isEmpty()) {
+                    // Cihaz standard Android kamera arayüzüne hiç kamera bildirmiyor (ör. bazı araç üniteleri).
+                    transitioning = false
+                    Prefs.addEvent(this, "Kamera bulunamadı: cihaz CameraX'e hiç kamera bildirmiyor (uygulamada Kamera butonuyla tanıla)")
+                    broadcastEvent()
+                    updateNotification("Kamera bulunamadı — cihaz kamerayı uygulamaya açmıyor")
+                    return@addListener
+                }
                 val wanted = Prefs.cameraIds(this)
                 val resolved = wanted.filter { available.contains(it) }
                 rotationIds = if (resolved.isNotEmpty()) resolved else listOf("")
