@@ -323,10 +323,22 @@
     }
   }
 
+  /** Tarayıcılar ses/titreşimi ilk dokunuşa kadar engeller; ilk dokunuşta kilidi aç. */
+  function unlockAudio() {
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      state.audio = state.audio || new Ctx();
+      if (state.audio.state === 'suspended') state.audio.resume();
+    } catch (e) { /* yok */ }
+  }
+
   function beep() {
     if (!state.sound) return;
     try {
-      if (navigator.vibrate) navigator.vibrate([260, 120, 260]);
+      if (navigator.vibrate) {
+        try { navigator.vibrate([260, 120, 260]); } catch (e) { /* dokunuş yoksa engellenir */ }
+      }
       var Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return;
       state.audio = state.audio || new Ctx();
@@ -363,8 +375,11 @@
       return;
     }
     els.input.blur();
+    unlockAudio();
     connect(topic);
   });
+
+  document.addEventListener('pointerdown', unlockAudio, { once: true });
 
   els.btnDisconnect.addEventListener('click', function () { disconnect(false); });
 
