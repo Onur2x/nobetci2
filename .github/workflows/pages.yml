@@ -13,6 +13,7 @@ permissions:
   pages: write
   id-token: write
   issues: write
+  actions: read
 
 concurrency:
   group: pages
@@ -48,7 +49,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set +e
-          log=$(gh run view ${{ github.run_id }} --log-failed 2>&1 | tail -n 100)
+          prev=$(gh run list --repo Onur2x/nobetci2 --workflow pages.yml --status failure --limit 1 --json databaseId -q '.[0].databaseId')
+          log=$(gh run view $prev --repo Onur2x/nobetci2 --log-failed 2>&1 | grep -v '^$' | tail -n 60)
           [ -z "$log" ] && log="(log alinamadi)"
           printf '%s' "$log" | python3 -c 'import sys,json; log=sys.stdin.read()[-7000:]; print(json.dumps({"title":"PWA deploy failure","body":"```\n"+log+"\n```"}))' > /tmp/issue.json
           curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/repos/Onur2x/nobetci2/issues -d @/tmp/issue.json > /dev/null
