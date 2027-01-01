@@ -24,7 +24,8 @@
     alerts: [],
     active: false,
     lastActiveTime: 0,
-    lastStop: 0
+    lastStop: 0,
+    pendingTest: null
   };
 
   var $ = function (id) { return document.getElementById(id); };
@@ -32,7 +33,8 @@
     setup: $('setup'), dash: $('dash'), form: $('connectForm'), input: $('topicInput'),
     conn: $('conn'), statusDot: $('statusDot'), statusTitle: $('statusTitle'), statusSub: $('statusSub'),
     alerts: $('alerts'), empty: $('empty'), count: $('count'), btnSound: $('btnSound'),
-    btnDisconnect: $('btnDisconnect'), toast: $('toast'), sub: $('sub')
+    btnDisconnect: $('btnDisconnect'), toast: $('toast'), sub: $('sub'),
+    btnTest: $('btnTest'), testResult: $('testResult')
   };
 
   // ----- yardımcılar -----
@@ -81,6 +83,7 @@
 
   function classify(m) {
     var t = String(m.title || '').toLocaleLowerCase('tr');
+    if (t.indexOf('panel testi') >= 0) return 'test';
     if (t.indexOf('başladı') >= 0 || t.indexOf('basladi') >= 0) return 'start';
     if (t.indexOf('bitti') >= 0) return 'stop';
     if (t.indexOf('nöbet aktif') >= 0 || t.indexOf('nobet aktif') >= 0) return 'beat';
@@ -105,6 +108,10 @@
     state.lastStop = 0;
     state.connected = false;
     state.reconnectDelay = 1000;
+    if (state.pendingTest) { clearTimeout(state.pendingTest.timer); state.pendingTest = null; }
+    els.btnTest.disabled = false;
+    els.btnTest.textContent = 'Canlılık testi';
+    setTestResult('');
     localStorage.setItem('nobetci.topic', topic);
     if (location.hash !== '#t=' + topic) {
       try { history.replaceState(null, '', '#t=' + topic); } catch (e) { location.hash = 't=' + topic; }
@@ -172,6 +179,7 @@
       state.reconnectDelay = 1000;
       setConn('ok', 'Canlı');
       els.sub.textContent = 'Canlı bağlı • ' + state.topic;
+      renderStatus();
     };
 
     ws.onmessage = function (ev) {
@@ -199,6 +207,7 @@
     if (state.topic !== topic) return;
     setConn('wait', 'Yeniden bağlanıyor…');
     els.sub.textContent = 'Bağlantı koptu, tekrar deneniyor…';
+    renderStatus();
     clearTimeout(state.reconnectTimer);
     var delay = state.reconnectDelay;
     state.reconnectDelay = Math.min(30000, state.reconnectDelay * 2);
@@ -215,6 +224,10 @@
     var kind = classify(m);
     var t = Number(m.time) || Math.floor(Date.now() / 1000);
 
+    if (kind === 'test') {
+      if (live) finishLiveTest(true, m, '');
+    }
+
     if (kind === 'start' || kind === 'beat' || kind === 'alert') {
       state.active = true;
       state.lastActiveTime = Math.max(state.lastActiveTime, t);
@@ -223,9 +236,9 @@
       state.lastStop = Math.max(state.lastStop, t);
     }
 
-    if (kind === 'alert' || kind === 'info') {
+    if (kind === 'alert' || kind === 'info' || kind === 'test') {
       state.alerts.unshift({
-        id: m.id, kind: kind, title: m.title || 'Nöbetçi', message: m.message || '',
+        id: m.id, kind: kind === 'alert' ? 'alert' : 'info', title: m.title || 'Nöbetçi', message: m.message || '',
         time: t, attachment: m.attachment || null
       });
       if (state.alerts.length > MAX_ALERTS) state.alerts.length = MAX_ALERTS;
@@ -250,21 +263,26 @@
   function renderStatus() {
     var cls = '', title = 'Durum bilinmiyor', sub = 'Araçta nöbet başlayınca burada görünür.';
     var now = Math.floor(Date.now() / 1000);
+    var liveNote = state.connected
+      ? 'Bağlantı canlı; araç kalp atışını ~30 dk’da bir gönderir.'
+      : 'Bağlantı şu an canlı değil (yeniden deneniyor).';
     if (state.active) {
       var age = now - state.lastActiveTime;
       if (age > STALE_SEC) {
         cls = 'stale';
         title = 'Durum belirsiz';
-        sub = Math.floor(age / 60) + ' dakikadır sinyal yok (son: ' + rel(state.lastActiveTime) + ').';
+        sub = 'Araçtan ' + rel(state.lastActiveTime) + ' sinyal yok (son: ' + clock(state.lastActiveTime) + '). ' + liveNote;
       } else {
         cls = 'active';
         title = 'Nöbet aktif';
-        sub = 'Son sinyal: ' + clock(state.lastActiveTime) + ' (' + rel(state.lastActiveTime) + ').';
+        sub = 'Araçtan son sinyal ' + rel(state.lastActiveTime) + ' (' + clock(state.lastActiveTime) + '). ' + liveNote;
       }
     } else if (state.lastStop) {
       cls = 'stopped';
       title = 'Nöbet bitti';
-      sub = 'Bitiş: ' + clock(state.lastStop) + ' (' + rel(state.lastStop) + ').';
+      sub = 'Bitiş: ' + clock(state.lastStop) + ' (' + rel(state.lastStop) + '). ' + liveNote;
+    } else {
+      sub = liveNote + ' Panel canlılığını "Canlılık testi" ile ölçebilirsin.';
     }
     els.statusDot.className = 'dot ' + cls;
     els.statusTitle.textContent = title;
@@ -365,6 +383,73 @@
     els.btnSound.textContent = state.sound ? 'Ses: açık' : 'Ses: kapalı';
   }
 
+  // ----- canlılık testi -----
+
+  function setTestResult(text) {
+    els.testResult.hidden = !text;
+    els.testResult.textContent = text || '';
+  }
+
+  function finishLiveTest(ok, m, fallbackId) {
+    var p = state.pendingTest;
+    if (!p) return;
+    if (m && m.id && p.id && m.id !== p.id) return;
+    clearTimeout(p.timer);
+    state.pendingTest = null;
+    var ms = Math.round((window.performance && performance.now ? performance.now() : Date.now()) - p.sentAt);
+    if (ok) {
+      els.btnTest.textContent = 'Canlılık testi';
+      els.btnTest.disabled = false;
+      setTestResult('Canlı — test mesajı gönderildi ve ' + ms + ' ms içinde canlı akıştan geri geldi (' + clock(Math.floor(Date.now() / 1000)) + ').');
+      toast('Canlı test başarılı — bağlantı canlı');
+    } else {
+      els.btnTest.textContent = 'Canlılık testi';
+      els.btnTest.disabled = false;
+      setTestResult('Cevap gelmedi: test mesajı gönderildi ama 10 sn içinde canlı akıştan dönmedi. Bağlantı canlı olmayabilir; birkaç saniye sonra tekrar dene.');
+      toast('Canlı test başarısız: yanıt gelmedi');
+    }
+  }
+
+  function runLiveTest() {
+    if (!state.topic) return;
+    if (!state.connected) {
+      setTestResult('Şu an canlı bağlantı yok (üstteki durum "Canlı" değil). Bağlantı kurulunca tekrar dene.');
+      return;
+    }
+    if (state.pendingTest) return;
+    var sentAt = window.performance && performance.now ? performance.now() : Date.now();
+    var pending = { id: '', topic: state.topic, sentAt: sentAt, timer: null };
+    state.pendingTest = pending;
+    els.btnTest.disabled = true;
+    els.btnTest.textContent = 'Test ediliyor…';
+    setTestResult('Test mesajı gönderiliyor…');
+    pending.timer = setTimeout(function () {
+      if (state.pendingTest === pending) finishLiveTest(false, null, '');
+    }, 10000);
+
+    fetch(NTFY, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        topic: state.topic,
+        title: 'Nobetci: Panel testi',
+        message: 'Panel canlilik testi',
+        priority: 2,
+        tags: ['shield'],
+        cache: 'no'
+      })
+    }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (j) {
+      if (state.pendingTest !== pending) return;
+      pending.id = (j && j.id) || '';
+    }).catch(function (e) {
+      if (state.pendingTest === pending) finishLiveTest(false, null, '');
+      setTestResult('Test mesajı gönderilemedi (' + ((e && e.message) || 'ağ hatası') + '). İnternetini kontrol et.');
+    });
+  }
+
   // ----- olaylar -----
 
   els.form.addEventListener('submit', function (ev) {
@@ -381,7 +466,15 @@
 
   document.addEventListener('pointerdown', unlockAudio, { once: true });
 
-  els.btnDisconnect.addEventListener('click', function () { disconnect(false); });
+  els.btnDisconnect.addEventListener('click', function () {
+    if (state.pendingTest) { clearTimeout(state.pendingTest.timer); state.pendingTest = null; }
+    els.btnTest.disabled = false;
+    els.btnTest.textContent = 'Canlılık testi';
+    setTestResult('');
+    disconnect(false);
+  });
+
+  els.btnTest.addEventListener('click', runLiveTest);
 
   els.btnSound.addEventListener('click', function () {
     state.sound = !state.sound;

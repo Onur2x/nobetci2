@@ -157,28 +157,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnBattery.setOnClickListener {
-            val pm = getSystemService(PowerManager::class.java)
-            val ignoring = pm?.isIgnoringBatteryOptimizations(packageName) == true
-            if (ignoring) {
-                try {
-                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                } catch (_: Throwable) {
-                }
-            } else {
-                try {
-                    startActivity(
-                        Intent(
-                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                            Uri.parse("package:$packageName")
-                        )
-                    )
-                } catch (_: Throwable) {
-                    try {
-                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                    } catch (_: Throwable) {
-                    }
-                }
-            }
+            showBatteryHelp()
         }
 
         binding.btnStorage.setOnClickListener {
@@ -592,6 +571,75 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Pil optimizasyonu muafiyeti: çoğu araç ünitesi (IVI) bu ayarı desteklemez.
+     * Nöbetçi bu ayara bağlı değildir (kalıcı ön plan servisi + 15 dk bekçi alarmı);
+     * burada kullanıcıyı yanıltmadan durumu anlatıp yine de denemesine izin veriyoruz.
+     */
+    private fun showBatteryHelp() {
+        val pm = getSystemService(PowerManager::class.java)
+        val ignoring = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        if (ignoring) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Throwable) {
+                openAppDetailsSettings()
+            }
+            return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Pil optimizasyonu")
+            .setMessage(
+                "Bu araç ünitesi (IVI) pil optimizasyonu ayarını desteklemiyor olabilir.\n\n" +
+                    "Nöbetçi bu ayara bağlı kalmadan çalışır: nöbet kalıcı bir ön plan servisiyle yürür " +
+                    "ve 15 dakikalık bekçi alarmı kamerayı yeniden bağlar. Yani bu ayar yapılamasa da " +
+                    "nöbet çalışır; muafiyet yalnızca ekstra güvencedir.\n\n" +
+                    "Yine de denemek istersen:"
+            )
+            .setPositiveButton("Yine de dene") { _, _ -> tryRequestBatteryExemption() }
+            .setNeutralButton("Uygulama ayarları") { _, _ -> openAppDetailsSettings() }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun tryRequestBatteryExemption() {
+        val request = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:$packageName")
+        )
+        try {
+            if (request.resolveActivity(packageManager) != null) {
+                startActivity(request)
+                return
+            }
+            val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            if (list.resolveActivity(packageManager) != null) {
+                startActivity(list)
+                return
+            }
+            Toast.makeText(
+                this,
+                "IVI pil optimizasyonu ayarını desteklemiyor. Nöbet yine de ön plan servisiyle çalışır.",
+                Toast.LENGTH_LONG
+            ).show()
+            openAppDetailsSettings()
+        } catch (_: Throwable) {
+            Toast.makeText(
+                this,
+                "IVI pil optimizasyonu ayarını desteklemiyor. Nöbet yine de ön plan servisiyle çalışır.",
+                Toast.LENGTH_LONG
+            ).show()
+            openAppDetailsSettings()
+        }
+    }
+
+    private fun openAppDetailsSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun openAppNotificationSettings() {
         try {
             startActivity(
@@ -643,8 +691,12 @@ class MainActivity : AppCompatActivity() {
 
         val pm = getSystemService(PowerManager::class.java)
         val ignoring = pm?.isIgnoringBatteryOptimizations(packageName) == true
-        binding.tvBattery.text = if (ignoring) "Muaf — arka planda kalabilir" else "Kısıtlı — muaf tutulması önerilir"
-        binding.btnBattery.text = if (ignoring) "Ayarlar" else "Muaf tut"
+        binding.tvBattery.text = if (ignoring) {
+            "Muaf — arka planda kalabilir"
+        } else {
+            "IVI desteklemiyorsa sorun değil: nöbet servisi kendi kendine ayakta kalır"
+        }
+        binding.btnBattery.text = if (ignoring) "Ayarlar" else "Bilgi / Dene"
 
         binding.tvStorage.text = Storage.describeTarget(this)
         binding.btnStorage.text = if (Prefs.storageTreeUri(this) == null) "Klasör seç" else "Değiştir"

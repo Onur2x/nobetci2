@@ -58,10 +58,12 @@
       </div>
 
       <div class="row gap">
+        <button id="btnTest" class="btn" type="button">Canlılık testi</button>
         <button id="btnSound" class="btn" type="button">Ses: açık</button>
         <button id="btnDisconnect" class="btn ghost" type="button">Bağlantıyı kes</button>
       </div>
-      <p class="muted small foot">Telefona kurmak için tarayıcı menüsü → <b>Ana ekrana ekle</b>. Panel açıkken uyarılar burada canlı düşer; panel kapalıyken bildirimleri ntfy uygulaması verir. Görseller ntfy'de yaklaşık 3 saat saklanır; kalıcı kayıt araçtaki SD karttadır.</p>
+      <p id="testResult" class="muted small" hidden></p>
+      <p class="muted small foot">Telefona kurmak için tarayıcı menüsü → <b>Ana ekrana ekle</b>. Panel açıkken uyarılar burada canlı düşer; panel kapalıyken bildirimleri ntfy uygulaması verir. Görseller ntfy'de yaklaşık 3 saat saklanır; kalıcı kayıt araçtaki SD kartındadır. <b>Canlılık testi</b>, bu konuya bir test mesajı gönderir ve aynı mesajın canlı akıştan geri gelmesini bekler; gelirse bağlantı gerçekten canlıdır.</p>
     </section>
 
     <div id="toast" class="toast" hidden></div>
