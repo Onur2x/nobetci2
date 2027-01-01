@@ -408,10 +408,10 @@ object AvmEglReader {
             val slice = FloatArray(16)
             val comb = FloatArray(16)
             for (k in 0 until STRIP_SLICES) {
-                Matrix.setIdentityM(slice, 0)
-                Matrix.translateM(slice, 0, k / STRIP_SLICES.toFloat(), 0f, 0f)
-                Matrix.scaleM(slice, 0, 1f / STRIP_SLICES, 1f, 1f)
-                Matrix.multiplyMM(comb, 0, mat, 0, slice, 0)
+                android.opengl.Matrix.setIdentityM(slice, 0)
+                android.opengl.Matrix.translateM(slice, 0, k / STRIP_SLICES.toFloat(), 0f, 0f)
+                android.opengl.Matrix.scaleM(slice, 0, 1f / STRIP_SLICES, 1f, 1f)
+                android.opengl.Matrix.multiplyMM(comb, 0, mat, 0, slice, 0)
                 GLES20.glUniformMatrix4fv(uM, 1, false, comb, 0)
                 val sx = (k % 2) * halfW
                 val sy = if (k < 2) halfH else 0
