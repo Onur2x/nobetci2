@@ -128,6 +128,12 @@ class GuardService : Service(), LifecycleOwner {
 
     private val latestByCamera = ConcurrentHashMap<String, ByteArray>()
 
+    // BYD AVM (bmmcamera.jar) yolu: CameraX kamerayı görmüyorsa ya da kullanıcı "avm:N" seçtiyse.
+    @Volatile
+    private var avmRunning = false
+    private var avmThread: Thread? = null
+    private val avmLastErrorAt = ConcurrentHashMap<Int, Long>()
+
     // Klip durumu yalnızca clipExecutor + clipLock altında değişir.
     private val clipLock = Any()
     private val ring = ArrayDeque<Frame>()
@@ -457,6 +463,12 @@ class GuardService : Service(), LifecycleOwner {
             updateNotification("Kamera izni yok")
             return
         }
+        // Kullanıcı BYD AVM kanalı seçtiyse doğrudan AVM yoluna git.
+        val avmWanted = BydAvm.selectedIds(Prefs.cameraIds(this))
+        if (avmWanted.isNotEmpty()) {
+            startAvm(avmWanted)
+            return
+        }
         transitioning = true
         if (!cameraTypeAllowed) {
             Prefs.addEvent(this, "Kamera arka planda deneniyor ama servis kamera ön plan türünde değil (Android kısıtı)")
@@ -478,9 +490,11 @@ class GuardService : Service(), LifecycleOwner {
                     }
                 }
                 if (available.isEmpty()) {
-                    // Cihaz standard Android kamera arayüzüne hiç kamera bildirmiyor (ör. bazı araç üniteleri).
+                    // Cihaz standard Android kamera arayüzüne hiç kamera bildirmiyor (ör. BYD DiLink baş üniteleri).
+                    // BYD'nin kendi AVM kamera kütüphanesi varsa kanalları sırayla ondan okumayı dene.
                     transitioning = false
-                    Prefs.addEvent(this, "Kamera bulunamadı: cihaz CameraX'e hiç kamera bildirmiyor (uygulamada Kamera butonuyla tanıla)")
+                    if (tryStartAvmDefault()) return@addListener
+                    Prefs.addEvent(this, "Kamera bulunamadı: CameraX kamera görmüyor, BYD AVM kütüphanesi de yok (uygulamada Kamera butonuyla tanıla)")
                     broadcastEvent()
                     updateNotification("Kamera bulunamadı — cihaz kamerayı uygulamaya açmıyor")
                     return@addListener
@@ -657,7 +671,147 @@ class GuardService : Service(), LifecycleOwner {
         }
     }
 
+    // ----- BYD AVM kamera yolu -----
+
+    /** CameraX hiç kamera görmüyorsa BYD AVM kanallarını dener; kütüphane yoksa false. */
+    private fun tryStartAvmDefault(): Boolean {
+        if (!BydAvm.ready()) return false
+        val ids = BydAvm.resolveIds()
+        if (ids.isEmpty()) return false
+        Prefs.addEvent(this, "CameraX kamera görmüyor; BYD AVM kanalları deneniyor: ${ids.joinToString(", ")}")
+        broadcastEvent()
+        startAvm(ids)
+        return true
+    }
+
+    /** AVM kanallarını (ör. 1 arka, 2 sol, 3 sağ, 4 ön) sırayla bir iş parçacığında okur. */
+    private fun startAvm(ids: List<Int>) {
+        val resolved = ids.distinct()
+        if (resolved.isEmpty()) return
+        if (personDetector == null) personDetector = PersonDetector(this)
+        rotationIds = resolved.map { BydAvm.PREFIX + it }
+        scanOrder = rotationIds
+        rotationIndex = 0
+        avmRunning = true
+        transitioning = false
+        cameraBound = true
+        boundAt = SystemClock.elapsedRealtime()
+        lastPersonCheckAt = 0L
+        avmLastErrorAt.clear()
+        updateNotification(activeNotificationText())
+        val t = Thread({ avmLoop(resolved) }, "nobetci-avm")
+        avmThread = t
+        t.start()
+    }
+
+    private fun avmLoop(ids: List<Int>) {
+        var lastOkAt = 0L
+        while (avmRunning && Prefs.guardEnabled(this)) {
+            var anyOk = false
+            for (id in ids) {
+                if (!avmRunning || !Prefs.guardEnabled(this)) break
+                val camId = BydAvm.PREFIX + id
+                currentCameraLabel = camId
+                try {
+                    val r = AvmEglReader.capture(id, 5000L, 72)
+                    val jpg = r.jpeg
+                    if (jpg != null) {
+                        anyOk = true
+                        lastOkAt = SystemClock.elapsedRealtime()
+                        processAvmFrame(jpg, camId, lastOkAt)
+                    } else {
+                        noteAvmError(id, r.error ?: "bilinmiyor")
+                    }
+                } catch (t: Throwable) {
+                    noteAvmError(id, BydAvm.brief(t))
+                }
+            }
+            if (!anyOk) {
+                // Hiçbir kanaldan kare gelmiyorsa gereksiz sıkı dönmemek için kısa bekle.
+                try {
+                    Thread.sleep(1500L)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            } else if (ids.size == 1 && SystemClock.elapsedRealtime() - lastOkAt < 200L) {
+                try {
+                    Thread.sleep(200L)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+        }
+    }
+
+    private fun noteAvmError(id: Int, message: String) {
+        val now = SystemClock.elapsedRealtime()
+        val last = avmLastErrorAt[id] ?: 0L
+        if (now - last < 60_000L) return
+        avmLastErrorAt[id] = now
+        Prefs.addEvent(this, "AVM kamera $id hatası: ${message.take(160)}")
+        broadcastEvent()
+    }
+
+    /** AVM'den gelen JPEG kareyi CameraX yolundaki algılama/klip/uyarı akışına sokar. */
+    private fun processAvmFrame(jpeg: ByteArray, camId: String, now: Long) {
+        val bmp = AvmEglReader.decode(jpeg) ?: return
+        var triggered = false
+        var fire = false
+        var personTrigger = false
+        var fraction = 0f
+        try {
+            val md = synchronized(motionDetectors) {
+                motionDetectors.getOrPut(camId) { MotionDetector() }
+            }
+            val motion = md.analyzeBitmap(bmp)
+            val pd = personDetector
+            val personOn = Prefs.personEnabled(this) && pd != null && pd.available
+            if (personOn) {
+                val due = motion && now - lastPersonCheckAt > PERSON_MIN_GAP_MS ||
+                    now - lastPersonCheckAt > PERSON_INTERVAL_MS
+                if (due) {
+                    lastPersonCheckAt = now
+                    val res = pd!!.detect(bmp)
+                    fraction = res.maxBoxFraction
+                    val threshold = Prefs.proximityPercent(this) / 100f
+                    if (res.persons > 0 && fraction >= threshold) {
+                        triggered = true
+                        personTrigger = true
+                    }
+                }
+            } else if (motion) {
+                triggered = true
+            }
+
+            latestByCamera[camId] = jpeg
+            if (now - lastClipFrameAt >= CLIP_FRAME_INTERVAL_MS) {
+                lastClipFrameAt = now
+                submitClipWork { handleClipFrameLocked(Frame(now, camId, jpeg)) }
+            }
+            if (triggered && now - lastTriggerAt > COOLDOWN_MS) {
+                lastTriggerAt = now
+                fire = true
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "AVM karesi işlenemedi", t)
+        } finally {
+            bmp.recycle()
+        }
+        if (fire) {
+            onDetection(jpeg, personTrigger, fraction, camId, now)
+        }
+    }
+
     private fun stopCamera() {
+        avmRunning = false
+        val t = avmThread
+        avmThread = null
+        if (t != null && t !== Thread.currentThread()) {
+            try {
+                t.join(400L)
+            } catch (_: InterruptedException) {
+            }
+        }
         cameraBound = false
         transitioning = false
         try {

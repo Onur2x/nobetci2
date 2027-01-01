@@ -347,28 +347,59 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Throwable) {
                 emptyList()
             }
-            if (entries.isEmpty()) {
-                // Neden görünmediğini tanıla: Camera2 listesi, legacy API, izin ve açma denemesi.
+            // BYD DiLink çevre kameraları CameraX'e görünmez; bmmcamera.jar (AVMCamera) varsa kanalları ekle.
+            val allEntries: List<Pair<String, String>> = entries + avmEntries()
+            if (allEntries.isEmpty()) {
+                // Neden görünmediğini tanıla: Camera2 listesi, legacy API, izin, açma denemesi + BYD AVM.
                 binding.btnCamera.text = "Kamera: tanılanıyor…"
                 CameraProbe.probe(this, cameraXCount) { report ->
-                    binding.btnCamera.isEnabled = true
-                    Prefs.addEvent(this, "Kamera tanılama: " + report.replace('\n', ' ').take(300))
-                    refreshUi()
-                    MaterialAlertDialogBuilder(this)
-                        .setTitle("Kamera bulunamadı — tanılama")
-                        .setMessage(report)
-                        .setPositiveButton("Tamam", null)
-                        .setNeutralButton("Kopyala") { _, _ ->
-                            val cm = getSystemService(ClipboardManager::class.java)
-                            cm?.setPrimaryClip(ClipData.newPlainText("Kamera tanılama", report))
-                            Toast.makeText(this, "Tanılama raporu kopyalandı", Toast.LENGTH_SHORT).show()
+                    binding.btnCamera.text = "Kamera: AVM taranıyor…"
+                    AvmProbe.probe(this) { avmReport, working ->
+                        binding.btnCamera.isEnabled = true
+                        val full = report + "\n\n— BYD AVM (bmmcamera.jar) —\n" + avmReport
+                        Prefs.addEvent(this, "Kamera tanılama: " + full.replace('\n', ' ').take(300))
+                        refreshUi()
+                        if (working.isNotEmpty()) {
+                            showCameraSelection(allEntries + avmEntries(), working.map { BydAvm.PREFIX + it })
+                        } else {
+                            showCameraReportDialog("Kamera bulunamadı — tanılama", full)
                         }
-                        .show()
+                    }
                 }
                 refreshUi()
                 return@addListener
             }
+            showCameraSelection(allEntries, null)
+            refreshUi()
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    /** BYD AVM kanallarını seçim listesi girişleri olarak döndürür (ör. "avm:1" → "AVM 1 (arka)"). */
+    private fun avmEntries(): List<Pair<String, String>> {
+        if (!BydAvm.ready()) return emptyList()
+        return BydAvm.resolveIds().map { id ->
+            BydAvm.PREFIX + id to "AVM $id (${BydAvm.channelName(id)})"
+        }
+    }
+
+    private fun showCameraReportDialog(title: String, report: String) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setMessage(report)
+            .setPositiveButton("Tamam", null)
+            .setNeutralButton("Kopyala") { _, _ ->
+                val cm = getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText("Kamera tanılama", report))
+                Toast.makeText(this, "Tanılama raporu kopyalandı", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun showCameraSelection(allEntries: List<Pair<String, String>>, precheck: List<String>?) {
+        val entries = allEntries
+        run {
             val selected = Prefs.cameraIds(this).toMutableSet()
+            if (precheck != null) selected.addAll(precheck)
             val labels = entries.map { it.second }.toTypedArray()
             val checked = BooleanArray(entries.size) { selected.contains(entries[it].first) }
             MaterialAlertDialogBuilder(this)
@@ -389,7 +420,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 .show()
             refreshUi()
-        }, ContextCompat.getMainExecutor(this))
+        }
     }
 
     override fun onStart() {
@@ -628,8 +659,20 @@ class MainActivity : AppCompatActivity() {
         val camIds = Prefs.cameraIds(this)
         binding.btnCamera.text = when {
             camIds.isEmpty() -> "Kamera: Otomatik"
-            camIds.size == 1 -> "Kamera: #${camIds[0]}"
-            else -> "Kamera: ${camIds.size} seçili (360°)"
+            camIds.size == 1 -> {
+                val one = camIds[0]
+                if (one.startsWith(BydAvm.PREFIX)) {
+                    val id = one.removePrefix(BydAvm.PREFIX).toIntOrNull() ?: 0
+                    "Kamera: AVM $id (${BydAvm.channelName(id)})"
+                } else {
+                    "Kamera: #$one"
+                }
+            }
+            else -> {
+                val avmCount = camIds.count { it.startsWith(BydAvm.PREFIX) }
+                if (avmCount == camIds.size) "Kamera: ${camIds.size} AVM kanalı (360°)"
+                else "Kamera: ${camIds.size} seçili (360°)"
+            }
         }
         binding.tvEvents.text = Prefs.events(this).ifBlank { "Henüz olay yok." }
         binding.tvTopic.text = Prefs.topic(this)
