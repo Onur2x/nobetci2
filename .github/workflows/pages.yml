@@ -12,6 +12,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  issues: write
 
 concurrency:
   group: pages
@@ -40,3 +41,24 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Report failure as issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          log=$(gh run view ${{ github.run_id }} --log-failed 2>&1 | tail -n 100)
+          [ -z "$log" ] && log="(log alinamadi)"
+          printf '%s' "$log" | python3 -c 'import sys,json; log=sys.stdin.read()[-7000:]; print(json.dumps({"title":"PWA deploy failure","body":"```\n"+log+"\n```"}))' > /tmp/issue.json
+          curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" https://api.github.com/repos/Onur2x/nobetci2/issues -d @/tmp/issue.json > /dev/null
+
+      - name: Close old PWA failure issues
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          for n in $(gh issue list --repo Onur2x/nobetci2 --state open --limit 30 --json number,title -q '.[] | select(.title=="PWA deploy failure") | .number'); do
+            gh issue close $n --repo Onur2x/nobetci2
+          done
