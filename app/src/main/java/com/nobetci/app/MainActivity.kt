@@ -1,0 +1,276 @@
+package com.nobetci.app
+
+import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.view.View
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.nobetci.app.databinding.ActivityMainBinding
+import kotlinx.coroutines.launch
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMainBinding
+
+    private val eventReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshUi()
+        }
+    }
+
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshUi() }
+
+    private val cameraPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshUi() }
+
+    private val storagePicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+            if (uri != null) {
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                } catch (_: Throwable) {
+                }
+                Prefs.setStorageTreeUri(this, uri.toString())
+                Toast.makeText(this, "Kayıt klasörü seçildi", Toast.LENGTH_SHORT).show()
+                refreshUi()
+            }
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        App.createChannels(this)
+
+        binding.tvTopic.text = Prefs.topic(this)
+        binding.switchMotion.isChecked = Prefs.motionEnabled(this)
+
+        binding.btnStart.setOnClickListener {
+            Prefs.setGuardEnabled(this, true)
+            try {
+                val service = Intent(this, GuardService::class.java).setAction(GuardService.ACTION_START)
+                ContextCompat.startForegroundService(this, service)
+            } catch (t: Throwable) {
+                Prefs.setGuardEnabled(this, false)
+                Toast.makeText(this, "Servis başlatılamadı: ${t.message}", Toast.LENGTH_LONG).show()
+            }
+            binding.root.postDelayed({ refreshUi() }, 700)
+        }
+
+        binding.btnStop.setOnClickListener {
+            Prefs.setGuardEnabled(this, false)
+            stopService(Intent(this, GuardService::class.java))
+            binding.root.postDelayed({ refreshUi() }, 400)
+        }
+
+        binding.btnCopyTopic.setOnClickListener {
+            val cm = getSystemService(ClipboardManager::class.java)
+            cm?.setPrimaryClip(ClipData.newPlainText("ntfy konu", Prefs.topic(this)))
+            Toast.makeText(this, "Konu adı kopyalandı", Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnNewTopic.setOnClickListener {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Yeni konu üretilsin mi?")
+                .setMessage("Eski konuya gelen uyarılar artık telefonuna düşmez. Telefondaki ntfy uygulamasında yeni konuya abone olman gerekir.")
+                .setNegativeButton("Vazgeç", null)
+                .setPositiveButton("Yeni konu") { _, _ ->
+                    val fresh = Prefs.newTopic()
+                    Prefs.setTopic(this, fresh)
+                    binding.tvTopic.text = fresh
+                    Toast.makeText(this, "Yeni konu üretildi; telefonda güncelle", Toast.LENGTH_LONG).show()
+                }
+                .show()
+        }
+
+        binding.btnTestNotification.setOnClickListener {
+            sendTestNotification()
+        }
+
+        binding.btnNotificationPerm.setOnClickListener {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                openAppNotificationSettings()
+            }
+        }
+
+        binding.btnCameraPerm.setOnClickListener {
+            cameraPermission.launch(Manifest.permission.CAMERA)
+        }
+
+        binding.btnBattery.setOnClickListener {
+            val pm = getSystemService(PowerManager::class.java)
+            val ignoring = pm?.isIgnoringBatteryOptimizations(packageName) == true
+            if (ignoring) {
+                try {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                } catch (_: Throwable) {
+                }
+            } else {
+                try {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                } catch (_: Throwable) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        }
+
+        binding.btnStorage.setOnClickListener {
+            storagePicker.launch(null)
+        }
+
+        binding.switchMotion.setOnCheckedChangeListener { _, checked ->
+            Prefs.setMotionEnabled(this, checked)
+            if (GuardService.isRunning) {
+                val reload = Intent(this, GuardService::class.java).setAction(GuardService.ACTION_RELOAD_CAMERA)
+                try {
+                    startService(reload)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                eventReceiver,
+                IntentFilter(GuardService.ACTION_EVENT),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        } catch (_: Throwable) {
+        }
+        refreshUi()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshUi()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        try {
+            unregisterReceiver(eventReceiver)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun sendTestNotification() {
+        binding.btnTestNotification.isEnabled = false
+        binding.btnTestNotification.text = "Gönderiliyor…"
+        lifecycleScope.launch {
+            val result = NtfyClient.sendText(
+                topic = Prefs.topic(this@MainActivity),
+                title = "Nöbetci test bildirimi",
+                message = "Bu bir test uyarısıdır. Nöbet sırasında hareket algılanınca uyarılar bu konuya düşecek.",
+                priority = 4,
+                tags = listOf("white_check_mark")
+            )
+            binding.btnTestNotification.isEnabled = true
+            binding.btnTestNotification.text = "Test bildirimi gönder"
+            if (result.isSuccess) {
+                Toast.makeText(this@MainActivity, "Test bildirimi gönderildi", Toast.LENGTH_SHORT).show()
+                Prefs.addEvent(this@MainActivity, "Test bildirimi ntfy'ye gönderildi")
+            } else {
+                val error = result.exceptionOrNull()?.message ?: "bilinmeyen hata"
+                Toast.makeText(this@MainActivity, "Gönderilemedi: $error", Toast.LENGTH_LONG).show()
+                Prefs.addEvent(this@MainActivity, "Test bildirimi gönderilemedi: $error")
+            }
+            refreshUi()
+        }
+    }
+
+    private fun openAppNotificationSettings() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            )
+        } catch (_: Throwable) {
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun refreshUi() {
+        if (!::binding.isInitialized) return
+        val running = GuardService.isRunning
+        if (running) {
+            binding.tvStatus.text = "NÖBET AKTİF"
+            binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.success))
+            binding.tvStatusDetail.text =
+                "Servis arka planda çalışıyor. Hareket algılama: " +
+                (if (Prefs.motionEnabled(this)) "açık" else "kapalı") +
+                ". Uygulamayı kapatsan veya ekranı kilitlesen bile nöbet sürer."
+        } else {
+            binding.tvStatus.text = "NÖBET BEKLEMEDE"
+            binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.text_muted))
+            binding.tvStatusDetail.text =
+                "Nöbet henüz başlamadı. Başlattığında servis arka planda çalışır; araç kapanıp kapılar kilitlenince otomatik nöbete geçme özelliği sonraki adımda eklenecek."
+        }
+        binding.btnStart.isEnabled = !running
+        binding.btnStop.isEnabled = running
+        binding.btnStart.visibility = if (running) View.GONE else View.VISIBLE
+        binding.btnStop.visibility = if (running) View.VISIBLE else View.GONE
+
+        binding.tvNotificationPerm.text = if (notificationsAllowed()) "Açık" else "Kapalı — uyarılar görünmez"
+        binding.tvCameraPerm.text =
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                "Açık"
+            } else {
+                "Kapalı — hareket algılama çalışmaz"
+            }
+
+        val pm = getSystemService(PowerManager::class.java)
+        val ignoring = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        binding.tvBattery.text = if (ignoring) "Muaf — arka planda kalabilir" else "Kısıtlı — muaf tutulması önerilir"
+        binding.btnBattery.text = if (ignoring) "Ayarlar" else "Muaf tut"
+
+        binding.tvStorage.text = Storage.describeTarget(this)
+        binding.btnStorage.text = if (Prefs.storageTreeUri(this) == null) "Klasör seç" else "Değiştir"
+
+        binding.switchMotion.isChecked = Prefs.motionEnabled(this)
+        binding.tvEvents.text = Prefs.events(this).ifBlank { "Henüz olay yok." }
+        binding.tvTopic.text = Prefs.topic(this)
+    }
+
+    private fun notificationsAllowed(): Boolean {
+        return NotificationManagerCompat.from(this).areNotificationsEnabled()
+    }
+}

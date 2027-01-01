@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nöbetci</string>
+    <string name="notification_channel_name">Nöbet durumu</string>
+    <string name="notification_channel_desc">Nöbet servisinin kalıcı bildirimi</string>
+    <string name="alert_channel_name">Nöbet uyarıları</string>
+    <string name="alert_channel_desc">Araca yaklaşma uyarıları</string>
+</resources>
