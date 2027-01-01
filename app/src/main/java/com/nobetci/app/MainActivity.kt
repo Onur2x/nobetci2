@@ -178,6 +178,11 @@ class MainActivity : AppCompatActivity() {
             reloadCameraIfRunning()
         }
 
+        binding.switchClip.setOnCheckedChangeListener { _, checked ->
+            Prefs.setClipEnabled(this, checked)
+            refreshUi()
+        }
+
         binding.btnProximity.setOnClickListener {
             showProximityPicker()
         }
@@ -242,20 +247,30 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Throwable) {
                 emptyList()
             }
-            val current = Prefs.cameraId(this)
-            val labels = ArrayList<String>()
-            labels.add("Otomatik (varsayılan arka)")
-            entries.forEach { labels.add(it.second) }
-            val checked = if (current.isBlank()) 0 else (entries.indexOfFirst { it.first == current } + 1).coerceAtLeast(0)
+            if (entries.isEmpty()) {
+                Toast.makeText(this, "Kamera bulunamadı", Toast.LENGTH_SHORT).show()
+                refreshUi()
+                return@addListener
+            }
+            val selected = Prefs.cameraIds(this).toMutableSet()
+            val labels = entries.map { it.second }.toTypedArray()
+            val checked = BooleanArray(entries.size) { selected.contains(entries[it].first) }
             MaterialAlertDialogBuilder(this)
-                .setTitle("Kamera seç (${entries.size} kamera bulundu)")
-                .setSingleChoiceItems(labels.toTypedArray(), checked) { dialog, which ->
-                    Prefs.setCameraId(this, if (which == 0) "" else entries[which - 1].first)
-                    dialog.dismiss()
+                .setTitle("Kamera seç (${entries.size}) — 360° için hepsini seç")
+                .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                    if (isChecked) selected.add(entries[which].first) else selected.remove(entries[which].first)
+                }
+                .setNeutralButton("Tümü") { _, _ ->
+                    Prefs.setCameraIds(this, entries.map { it.first })
                     refreshUi()
                     reloadCameraIfRunning()
                 }
                 .setNegativeButton("Vazgeç", null)
+                .setPositiveButton("Tamam") { _, _ ->
+                    Prefs.setCameraIds(this, entries.filter { selected.contains(it.first) }.map { it.first })
+                    refreshUi()
+                    reloadCameraIfRunning()
+                }
                 .show()
             refreshUi()
         }, ContextCompat.getMainExecutor(this))
@@ -445,7 +460,7 @@ class MainActivity : AppCompatActivity() {
             binding.tvStatus.text = "NÖBET BEKLEMEDE"
             binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.text_muted))
             binding.tvStatusDetail.text =
-                "Nöbet henüz başlamadı. Başlattığında servis arka planda çalışır; araç kapanıp kapılar kilitlenince otomatik nöbete geçme özelliği sonraki adımda eklenecek."
+                "Nöbet henüz başlamadı. Başlattığında servis arka planda çalışır. Araç kapanınca otomatik nöbete geçme (araç sinyalleri) sonraki adımda (0.5) eklenecek."
         }
         binding.btnStart.isEnabled = !running
         binding.btnStop.isEnabled = running
@@ -471,8 +486,13 @@ class MainActivity : AppCompatActivity() {
         binding.switchMotion.isChecked = Prefs.motionEnabled(this)
         binding.switchPerson.isChecked = Prefs.personEnabled(this)
         binding.btnProximity.text = "Yakınlık: %${Prefs.proximityPercent(this)}"
-        val camId = Prefs.cameraId(this)
-        binding.btnCamera.text = if (camId.isBlank()) "Kamera: Otomatik" else "Kamera: #$camId"
+        binding.switchClip.isChecked = Prefs.clipEnabled(this)
+        val camIds = Prefs.cameraIds(this)
+        binding.btnCamera.text = when {
+            camIds.isEmpty() -> "Kamera: Otomatik"
+            camIds.size == 1 -> "Kamera: #${camIds[0]}"
+            else -> "Kamera: ${camIds.size} seçili (360°)"
+        }
         binding.tvEvents.text = Prefs.events(this).ifBlank { "Henüz olay yok." }
         binding.tvTopic.text = Prefs.topic(this)
         binding.tvVersion.text = "v${UpdateManager.currentVersionName(this)} (${UpdateManager.currentVersionCode(this)})"

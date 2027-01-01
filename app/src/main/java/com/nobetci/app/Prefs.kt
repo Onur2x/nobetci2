@@ -15,6 +15,8 @@ object Prefs {
     private const val KEY_PERSON_ENABLED = "person_enabled"
     private const val KEY_PROXIMITY_PERCENT = "proximity_percent"
     private const val KEY_CAMERA_ID = "camera_id"
+    private const val KEY_CAMERA_IDS = "camera_ids"
+    private const val KEY_CLIP_ENABLED = "clip_enabled"
     private const val KEY_STORAGE_TREE = "storage_tree_uri"
     private const val KEY_EVENTS = "events"
     private const val TOPIC_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -66,6 +68,31 @@ object Prefs {
     fun cameraId(context: Context): String = p(context).getString(KEY_CAMERA_ID, "") ?: ""
     fun setCameraId(context: Context, value: String) {
         p(context).edit().putString(KEY_CAMERA_ID, value).apply()
+    }
+
+    /**
+     * 360° tarama için sırayla gezilecek Camera2 kamera kimlikleri (virgülle ayrılmış).
+     * Boş = otomatik: tek başına varsayılan arka kamera ya da eski tek kamera seçimi kullanılır.
+     */
+    fun cameraIds(context: Context): List<String> {
+        val raw = p(context).getString(KEY_CAMERA_IDS, "") ?: ""
+        val list = raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (list.isNotEmpty()) return list
+        val single = cameraId(context)
+        return if (single.isBlank()) emptyList() else listOf(single)
+    }
+
+    fun setCameraIds(context: Context, ids: List<String>) {
+        val clean = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        p(context).edit()
+            .putString(KEY_CAMERA_IDS, clean.joinToString(","))
+            .putString(KEY_CAMERA_ID, "")
+            .apply()
+    }
+
+    fun clipEnabled(context: Context): Boolean = p(context).getBoolean(KEY_CLIP_ENABLED, true)
+    fun setClipEnabled(context: Context, value: Boolean) {
+        p(context).edit().putBoolean(KEY_CLIP_ENABLED, value).apply()
     }
 
     fun storageTreeUri(context: Context): String? = p(context).getString(KEY_STORAGE_TREE, null)

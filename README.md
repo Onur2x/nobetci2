@@ -2,7 +2,7 @@
 
 BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve telefonda **PWA** kontrol/uyarı paneli.
 
-> Durum: erken sürüm (`0.3.0`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, **TFLite kişi algılama + yakınlık tetiği**, kamera seçici, fotoğrafın seçili klasöre (SD kart) kaydedilmesi ve uygulama içi otomatik güncelleme içerir.
+> Durum: erken sürüm (`0.4.0`). Bu aşamada araç uygulaması; kalıcı ön plan servisi, ntfy uyarıları, **TFLite kişi algılama + yakınlık tetiği**, çoklu kamera 360° taraması, **olay klibi (ön 15 sn + sonra 30 sn, 1 fps kare dizisi)**, 2x2 360° mozaik fotoğraf, SD kart yönetimi (eski klipleri silme) ve uygulama içi otomatik güncelleme içerir.
 
 ## Yol haritası
 
@@ -10,13 +10,12 @@ BYD SEAL (DiLink) aracı için **araç üstü nöbetçi** Android uygulaması ve
 |---|---|
 | **0.1** | Kurulum/ayarlar ekranı, ntfy konusu, test bildirimi, ön plan servisi, pil muafiyeti, açılışta yeniden başlama, hareket algılama, fotoğraf kaydı, ntfy'ye fotoğraflı uyarı |
 | **0.2** | Uygulama içi güncelleme (GitHub sürümünden otomatik kontrol, APK indirip kurulum ekranı açma), imzalı release APK |
-| **0.3 (bu sürüm)** | TFLite (EfficientDet-Lite0) kişi algılama, kutu boyutuna göre yakınlık eşiği (%4/%8/%15), kişi tetiği; kamera seçiciyle araçtaki diğer kamera kimliklerini deneme |
-| **0.4** | 360° (ön/arka/sağ/sol) eşzamanlı kamera analizi, video klip (ön tampon + sonrası), SD kart yönetimi |
-| **0.5** | Araç kapalıyken otomatik nöbet (araç sinyalleri), yerel alarm |
+| **0.3** | TFLite (EfficientDet-Lite0) kişi algılama, kutu boyutuna göre yakınlık eşiği (%4/%8/%15), kişi tetiği; kamera seçiciyle araçtaki diğer kamera kimliklerini deneme |
+| **0.4 (bu sürüm)** | Çoklu kamera 360° taraması (seçilen kameralar sırayla ~2 sn), olay klibi (ön 15 sn + sonra 30 sn, 1 fps JPEG kare dizisi + clip.json), 2x2 mozaik uyarı fotoğrafı, SD kart yönetimi (en yeni 100 klip / 300 JPEG tutulur, eskiler silinir), APK arm64-v8a ile küçültüldü |
+| **0.5** | Araç kapalıyken otomatik nöbet (BYD araç sinyalleri: kapı kilidi/kontak), yerel alarm |
 | **1.0** | VPS + tam PWA: uzaktan klip izleme, canlı yayın, Web Push |
-| **0.3** | BYD araç sinyalleriyle otomatik nöbet (araç kapanınca başla, açılınca bitir), yerel alarm |
-| **0.4** | Telefon PWA: eşleştirme, olay listesi, klip izleme; ntfy ile uyarı |
-| **Sonra** | Ücretsiz VPS: PWA push, uzaktan klip izleme, isteğe bağlı canlı yayın |
+
+> Not: 0.4'te 360° tarama, kameraların sırayla gezilmesiyle yapılır (aynı anda dört kamera akışı Android'de cihaz/çip desteğine bağlıdır ve DiLink'te garanti değildir). Klip, oynatıcı gerektirmeyen 1 fps kare dizisidir (`Nobetci/clips/clip_<tarih>/f_0000_camX.jpg ...` + `clip.json`); ileride MP4 kodlayıcı eklenebilir.
 
 ## Kurulum
 
@@ -37,15 +36,17 @@ Her push'ta GitHub Actions imzalı release APK üretir, `nobetci.apk` adıyla s�
 2. Telefona [ntfy](https://ntfy.sh) uygulamasını kur, **+** ile abone ekle ve kopyaladığın konu adını yaz. (ntfy uygulaması yoksa tarayıcıdan `https://ntfy.sh/<konu>` adresini de açabilirsin.)
 3. Uygulamada **Test bildirimi gönder** ile akışı dene.
 4. **İzinler ve Kalıcılık**: bildirim izni, kamera izni, pil optimizasyonu muafiyeti ve istersen SD kart klasörünü seç.
-5. **Algılama**: "Kamera ile hareket algıla" açık olsun.
+5. **Algılama**: "Kamera ile hareket algıla" ve "Kişi algıla ve yaklaşınca tetikle" açık olsun. **Kamera** butonundan hangi kameraların taranacağını seç (aynı anda dört yön için hepsini seç → sırayla döner). **Olay klibi** açık olsun.
 6. **Nöbeti Başlat**'a bas. Servis ön plan bildirimiyle çalışır; ekran kapansa da sürer.
-7. Hareket algılanınca kamera fotoğrafı seçili klasöre (yoksa uygulamanın resim klasörüne) kaydedilir, yerel uyarı bildirimi çıkar ve ntfy'ye fotoğraflı uyarı gider.
+7. Tetikte: tam kare fotoğraf + 2x2 mozaik `Nobetci/` klasörüne, klip `Nobetci/clips/clip_<tarih>/` altına yazılır; yerel uyarı bildirimi çıkar ve ntfy'ye ekli uyarı gider (birden fazla kamera seçiliyse ek mozaiktir).
+8. Eski kayıtlar otomatik silinir: en yeni 100 klip ve 300 JPEG tutulur.
 
 ## Notlar ve sınırlar
 
 - Sunucu gerekmez; uyarılar ücretsiz `ntfy.sh` üzerinden gider. Konu adı gizli anahtar gibidir, paylaşılmamalıdır.
 - PWA'nın kapalıyken push alması, klip izleme ve canlı yayın ücretsiz VPS aşamasına bırakılmıştır.
-- Bu sürümde hareket algılama deneyseldir (parlaklık değişimi); kişi/yakınlık algılama ve video kayıt sonraki sürümdedir.
+- Hareket algılama deneyseldir (parlaklık değişimi). Kişi algılama modeli EfficientDet-Lite0'dır; yakınlık eşiği sahada kalibre edilmelidir.
+- Klip 1 fps kare dizisidir, MP4 değildir; kare başına yaklaşık 15-40 KB tutar (klip başına ~1-2 MB).
 - Yoldaş Araç uygulaması yazarının manifestindeki yasak nedeniyle incelenmemiştir; Electro - Car yalnızca yaklaşım/izin ve kalıcılık modeli için referans alınmıştır.
 
 ## Derleme

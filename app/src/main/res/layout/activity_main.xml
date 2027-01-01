@@ -46,7 +46,7 @@
                     style="@style/Widget.Nobetci.Body"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Araç nöbetçisi • v0.1" />
+                    android:text="Araç nöbetçisi • 360°" />
             </LinearLayout>
         </LinearLayout>
 
@@ -223,12 +223,20 @@
                     android:text="Kişi algıla ve yaklaşınca tetikle"
                     android:textColor="@color/text" />
 
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchClip"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Olay klibi kaydet (ön 15 sn + sonra 30 sn)"
+                    android:textColor="@color/text" />
+
                 <TextView
                     style="@style/Widget.Nobetci.Body"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Kişi algılama açıkken tetik, kameraya yaklaşan kişi (TFLite) olduğunda çalışır; kutu alanı yakınlık eşiğini geçince fotoğraf SD karta kaydedilir ve ntfy uyarısı gönderilir. Kapalıyken hareket algılama kullanılır." />
+                    android:text="Kişi algılama açıkken tetik, kameraya yaklaşan kişi (TFLite) olduğunda çalışır; kutu alanı yakınlık eşiğini geçince fotoğraf, 360° mozaik ve olay klibi SD karta kaydedilir, ntfy uyarısı gönderilir. Kapalıyken hareket algılama kullanılır. Birden fazla kamera seçersen sırayla döner (360°)." />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -460,7 +468,7 @@
                         style="@style/Widget.Nobetci.Body"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="v0.2.0" />
+                        android:text="v0.4.0" />
                 </LinearLayout>
 
                 <TextView

@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersionName = "0.3.0"
+val appVersionName = "0.4.0"
 val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1
 
 android {
@@ -16,6 +16,11 @@ android {
         targetSdk = 34
         versionCode = appVersionCode
         versionName = appVersionName
+
+        ndk {
+            // Cihaz arm64 (BYD DiLink); diğer mimariler APK'yı gereksiz büyütüyor.
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     signingConfigs {

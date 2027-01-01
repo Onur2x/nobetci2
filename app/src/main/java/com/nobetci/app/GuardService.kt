@@ -11,8 +11,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -34,13 +35,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
  * Nöbetin kalıcı servisi: ön planda bildirimle yaşar, ekran kapansa da çalışır.
- * Seçili kamerayı (varsayılan arka) düşük kare hızında tarar; hareket ve/veya
- * TFLite kişi+yakınlık tetiğiyle fotoğrafı kaydedip ntfy'ye gönderir.
- * Çoklu kamera eşzamanlı tarama, video klip, otomatik nöbet ve araç sinyalleri sonraki adımlarda.
+ *
+ * - Seçilen kameralar (360° için birden fazla) sırayla taranır; her kameranın hareket
+ *   sezgisi kendi ızgarasında tutulur.
+ * - TFLite kişi tespiti + yakınlık eşiği ya da (kişi kapalıysa) hareket tetik üretir.
+ * - Tetikte: tam kare JPEG, 360° mozaik (2x2) ve olay klibi (ön 15 sn + sonra 30 sn,
+ *   1 fps kare dizisi) seçili SD kart klasörüne yazılır; eski klipler silinir.
+ * - ntfy'ye mozaik/fotoğraf ekli uyarı gider, telefondaki yerel bildirim çıkar.
  */
 @OptIn(ExperimentalCamera2Interop::class)
 class GuardService : Service(), LifecycleOwner {
@@ -53,27 +64,62 @@ class GuardService : Service(), LifecycleOwner {
         const val NOTIF_ID = 1001
         const val ALERT_NOTIF_ID = 1002
         private const val COOLDOWN_MS = 30_000L
+        private const val CAMERA_DWELL_MS = 2_000L
         private const val PERSON_INTERVAL_MS = 1_500L
-        private const val PERSON_MIN_GAP_MS = 600L
+        private const val PERSON_MIN_GAP_MS = 400L
+        private const val CLIP_FRAME_INTERVAL_MS = 1_000L
+        private const val PRE_SECONDS = 15
+        private const val POST_SECONDS = 30
+        private const val CLIP_JPEG_QUALITY = 55
+        private const val ALERT_JPEG_QUALITY = 78
 
         @Volatile
         var isRunning: Boolean = false
             private set
     }
 
+    private class Frame(val ts: Long, val camId: String, val jpeg: ByteArray)
+
     private lateinit var lifecycleRegistry: LifecycleRegistry
     override val lifecycle: Lifecycle get() = lifecycleRegistry
 
     private var wakeLock: PowerManager.WakeLock? = null
     private val cameraExecutor = Executors.newSingleThreadExecutor()
+    private val clipExecutor = Executors.newSingleThreadExecutor()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val detector = MotionDetector()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val motionDetectors = HashMap<String, MotionDetector>()
     private var personDetector: PersonDetector? = null
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var cameraBound = false
+    private var transitioning = false
+    /** Taranacak kamera kimlikleri (gerçek Camera2 kimlikleri; tek elemanlıysa döngü yok). */
+    @Volatile
+    private var scanOrder: List<String> = emptyList()
+    /** Seçim: boş liste = otomatik (tek arka kamera). Doluysa sırayla gezen kimlikler. */
+    private var rotationIds: List<String> = emptyList()
+    private var rotationIndex = 0
+    @Volatile
+    private var currentCameraLabel = "0"
+    private var boundAt = 0L
     private var lastTriggerAt = 0L
     private var lastPersonCheckAt = 0L
+    private var lastClipFrameAt = 0L
+
+    private val latestByCamera = ConcurrentHashMap<String, ByteArray>()
+
+    // Klip durumu yalnızca clipExecutor + clipLock altında değişir.
+    private val clipLock = Any()
+    private val ring = ArrayDeque<Frame>()
+    private var clipSink: ClipSink? = null
+    private var clipEndAt = 0L
+    private var clipIndex = 0
+    private var clipFrames = 0
+    private var clipStartedEpochMs = 0L
+    private var clipTrigger = ""
+    private var clipTriggerCamera = ""
 
     override fun onCreate() {
         super.onCreate()
@@ -125,7 +171,7 @@ class GuardService : Service(), LifecycleOwner {
     override fun onDestroy() {
         isRunning = false
         stopCamera()
-        cameraExecutor.shutdown()
+        clipExecutor.shutdown()
         scope.cancel()
         releaseWakeLock()
         try {
@@ -214,6 +260,9 @@ class GuardService : Service(), LifecycleOwner {
         }
     }
 
+    private fun activeNotificationText(): String =
+        if (rotationIds.size > 1) "Nöbet aktif • ${rotationIds.size} kamera 360° taranıyor" else "Nöbet aktif • algılama çalışıyor"
+
     @SuppressLint("MissingPermission")
     private fun showAlertNotification(title: String, text: String) {
         try {
@@ -236,14 +285,15 @@ class GuardService : Service(), LifecycleOwner {
     // ----- Kamera / algılama -----
 
     private fun startCamera() {
-        if (cameraBound) return
+        if (cameraBound || transitioning) return
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             Prefs.addEvent(this, "Kamera izni yok; hareket algılama başlatılamadı")
             broadcastEvent()
             updateNotification("Kamera izni yok")
             return
         }
-        updateNotification("Nöbet aktif • hareket algılama çalışıyor")
+        transitioning = true
+        updateNotification("Nöbet aktif • kamera hazırlanıyor…")
 
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
@@ -251,29 +301,25 @@ class GuardService : Service(), LifecycleOwner {
                 val provider = future.get()
                 cameraProvider = provider
 
-                val analysis = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
-                    .setTargetResolution(Size(640, 480))
-                    .build()
-
-                analysis.setAnalyzer(cameraExecutor) { proxy ->
-                    processFrame(proxy)
+                val available = provider.availableCameraInfos.mapNotNull { info ->
+                    try {
+                        Camera2CameraInfo.from(info).cameraId
+                    } catch (_: Throwable) {
+                        null
+                    }
                 }
-
-                provider.unbindAll()
-                provider.bindToLifecycle(
-                    this,
-                    buildSelector(provider),
-                    analysis
-                )
-                cameraBound = true
-                detector.reset()
-                lastPersonCheckAt = 0L
+                val wanted = Prefs.cameraIds(this)
+                val resolved = wanted.filter { available.contains(it) }
+                rotationIds = if (resolved.isNotEmpty()) resolved else listOf("")
+                if (resolved.isNotEmpty()) scanOrder = resolved
+                rotationIndex = 0
+                transitioning = false
                 if (personDetector == null) {
                     personDetector = PersonDetector(this)
                 }
+                bindCurrent()
             } catch (t: Throwable) {
+                transitioning = false
                 Log.e(TAG, "Kamera başlatılamadı", t)
                 Prefs.addEvent(this, "Kamera başlatılamadı: ${t.javaClass.simpleName}")
                 broadcastEvent()
@@ -282,8 +328,60 @@ class GuardService : Service(), LifecycleOwner {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun buildSelector(provider: ProcessCameraProvider): CameraSelector {
-        val wanted = Prefs.cameraId(this)
+    /** Sıradaki kamerayı bağlar (ana iş parçacığında çağrılmalı). */
+    private fun bindCurrent() {
+        val provider = cameraProvider ?: run { transitioning = false; return }
+        val wantedKey = rotationIds.getOrElse(rotationIndex) { "" }
+        try {
+            provider.unbindAll()
+            val analysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+                .setTargetResolution(Size(640, 480))
+                .build()
+            analysis.setAnalyzer(cameraExecutor) { proxy ->
+                processFrame(proxy, currentCameraLabel)
+            }
+            val camera = provider.bindToLifecycle(this, buildSelector(provider, wantedKey), analysis)
+            val actualId = try {
+                Camera2CameraInfo.from(camera.cameraInfo).cameraId
+            } catch (_: Throwable) {
+                wantedKey.ifBlank { "0" }
+            }
+            currentCameraLabel = actualId
+            if (rotationIds.size <= 1) scanOrder = listOf(actualId)
+            boundAt = SystemClock.elapsedRealtime()
+            cameraBound = true
+            transitioning = false
+            lastPersonCheckAt = 0L
+            updateNotification(activeNotificationText())
+        } catch (t: Throwable) {
+            transitioning = false
+            Log.e(TAG, "Kamera bağlanamadı: #$wantedKey", t)
+            if (rotationIds.size > 1) {
+                rotationIndex = (rotationIndex + 1) % rotationIds.size
+                transitioning = true
+                mainHandler.postDelayed({
+                    if (Prefs.guardEnabled(this)) bindCurrent() else transitioning = false
+                }, 1200)
+            } else {
+                Prefs.addEvent(this, "Kamera başlatılamadı: ${t.javaClass.simpleName}")
+                broadcastEvent()
+                updateNotification("Kamera başlatılamadı")
+            }
+        }
+    }
+
+    private fun switchToNextCamera() {
+        if (rotationIds.size <= 1) {
+            transitioning = false
+            return
+        }
+        rotationIndex = (rotationIndex + 1) % rotationIds.size
+        bindCurrent()
+    }
+
+    private fun buildSelector(provider: ProcessCameraProvider, wanted: String): CameraSelector {
         if (wanted.isNotBlank()) {
             try {
                 val exists = provider.availableCameraInfos.any {
@@ -313,14 +411,19 @@ class GuardService : Service(), LifecycleOwner {
         return CameraSelector.DEFAULT_BACK_CAMERA
     }
 
-    private fun processFrame(proxy: ImageProxy) {
+    private fun processFrame(proxy: ImageProxy, camId: String) {
         var triggered = false
+        var fire = false
         var personTrigger = false
         var fraction = 0f
         var jpeg: ByteArray? = null
+        var now = 0L
         try {
-            val now = SystemClock.elapsedRealtime()
-            val motion = detector.analyze(proxy)
+            now = SystemClock.elapsedRealtime()
+            val md = synchronized(motionDetectors) {
+                motionDetectors.getOrPut(camId) { MotionDetector() }
+            }
+            val motion = md.analyze(proxy)
             val pd = personDetector
             val personOn = Prefs.personEnabled(this) && pd != null && pd.available
             if (personOn) {
@@ -343,34 +446,134 @@ class GuardService : Service(), LifecycleOwner {
             } else if (motion) {
                 triggered = true
             }
+
+            // 1 fps klip karesi: döngüdeki kameralardan sırayla mozaik/klip için düşük kalite kare
+            if (now - lastClipFrameAt >= CLIP_FRAME_INTERVAL_MS) {
+                lastClipFrameAt = now
+                val clipJpeg = proxy.toJpeg(CLIP_JPEG_QUALITY)
+                if (clipJpeg != null) {
+                    latestByCamera[camId] = clipJpeg
+                    submitClipWork { handleClipFrameLocked(Frame(now, camId, clipJpeg)) }
+                }
+            }
+
             if (triggered && now - lastTriggerAt > COOLDOWN_MS) {
                 lastTriggerAt = now
-                jpeg = proxy.toJpeg(78)
-            } else if (triggered) {
-                return
+                jpeg = proxy.toJpeg(ALERT_JPEG_QUALITY)
+                if (jpeg != null) latestByCamera[camId] = jpeg
+                fire = true
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Kare işlenemedi", t)
         } finally {
             proxy.close()
         }
-        if (triggered) {
-            onDetection(jpeg, personTrigger, fraction)
+
+        // 360° döngüsü: her kamerada CAMERA_DWELL_MS kadar kal, sonra sıradakine geç
+        if (rotationIds.size > 1 && !transitioning && now - boundAt > CAMERA_DWELL_MS) {
+            transitioning = true
+            mainHandler.post { switchToNextCamera() }
+        }
+
+        if (fire) {
+            onDetection(jpeg, personTrigger, fraction, camId, now)
         }
     }
 
     private fun stopCamera() {
         cameraBound = false
+        transitioning = false
         try {
             cameraProvider?.unbindAll()
         } catch (_: Throwable) {
         }
-        detector.reset()
+        synchronized(motionDetectors) { motionDetectors.clear() }
         personDetector?.close()
         personDetector = null
+        try {
+            if (!clipExecutor.isShutdown) {
+                clipExecutor.execute { synchronized(clipLock) { finishClipLocked() } }
+            }
+        } catch (_: Throwable) {
+        }
     }
 
-    private fun onDetection(jpeg: ByteArray?, person: Boolean, fraction: Float) {
+    // ----- Klip (ön tampon + sonrası) -----
+
+    private fun submitClipWork(block: () -> Unit) {
+        try {
+            if (!clipExecutor.isShutdown) {
+                clipExecutor.execute { synchronized(clipLock) { block() } }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun handleClipFrameLocked(frame: Frame) {
+        val sink = clipSink
+        if (sink != null) {
+            if (frame.ts <= clipEndAt) {
+                if (sink.writeFrame(clipIndex++, frame.camId, frame.jpeg)) clipFrames++
+                return
+            }
+            finishClipLocked()
+        }
+        ring.addLast(frame)
+        while (ring.size > PRE_SECONDS) ring.removeFirst()
+    }
+
+    /** Tetik anında çağrılır: ön tamponu yeni klip klasörüne yazar, sonrası için süre başlatır. */
+    private fun startOrExtendClipLocked(now: Long, trigger: String, cameraId: String) {
+        val existing = clipSink
+        if (existing != null) {
+            clipEndAt = maxOf(clipEndAt, now + POST_SECONDS * 1000L)
+            return
+        }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val sink = Storage.beginClip(this, stamp) ?: return
+        clipSink = sink
+        clipIndex = 0
+        clipFrames = 0
+        clipStartedEpochMs = System.currentTimeMillis()
+        clipTrigger = trigger
+        clipTriggerCamera = cameraId
+        clipEndAt = now + POST_SECONDS * 1000L
+        val pre = ring.toList()
+        ring.clear()
+        for (f in pre) {
+            if (sink.writeFrame(clipIndex++, f.camId, f.jpeg)) clipFrames++
+        }
+    }
+
+    private fun finishClipLocked() {
+        val sink = clipSink ?: return
+        clipSink = null
+        clipEndAt = 0L
+        val frames = clipFrames
+        val meta = try {
+            JSONObject().apply {
+                put("started", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(clipStartedEpochMs)))
+                put("preSeconds", PRE_SECONDS)
+                put("postSeconds", POST_SECONDS)
+                put("frames", frames)
+                put("trigger", clipTrigger)
+                put("triggerCamera", clipTriggerCamera)
+                put("cameras", JSONArray(scanOrder))
+            }.toString()
+        } catch (_: Throwable) {
+            "{\"frames\":$frames}"
+        }
+        sink.finish(meta)
+        Storage.pruneClips(this)
+        if (frames > 0) {
+            Prefs.addEvent(this, "Klip kaydedildi: ${sink.label} ($frames kare)")
+            broadcastEvent()
+        }
+    }
+
+    // ----- Tetik -----
+
+    private fun onDetection(jpeg: ByteArray?, person: Boolean, fraction: Float, cameraId: String, now: Long) {
         val percent = (fraction * 100).toInt()
         val kind = if (person) "Kişi" else "Hareket"
         val fileBase = if (person) "kisi" else "hareket"
@@ -378,26 +581,47 @@ class GuardService : Service(), LifecycleOwner {
         val ntfyTitle = if (person) "Nobetci: Kisi algilandi" else "Nobetci: Hareket algilandi"
         val detail = if (person) "Kisi algilandi (kutu alani %$percent)." else "Hareket algilandi."
         updateNotification("$kind algılandı • kayıt alınıyor")
+
+        val clipOn = Prefs.clipEnabled(this)
+        if (clipOn) {
+            val trigger = if (person) "Kisi (%$percent)" else "Hareket"
+            submitClipWork { startOrExtendClipLocked(now, trigger, cameraId) }
+        }
+
+        // Mozaik için o anki kareyi de güncelle
+        if (jpeg != null) latestByCamera[cameraId] = jpeg
+        val order = scanOrder
+        val mosaicCells: List<Pair<String, ByteArray?>> = if (order.size >= 2) {
+            order.map { it to latestByCamera[it] }
+        } else {
+            listOf(cameraId to jpeg)
+        }
+
         scope.launch {
-            val savedPath = if (jpeg != null) Storage.saveJpeg(this@GuardService, jpeg, fileBase) else null
+            val mosaic = if (mosaicCells.size >= 2) Mosaic.build(mosaicCells) else null
+            val savedJpeg = if (jpeg != null) Storage.saveJpeg(this@GuardService, jpeg, fileBase) else null
+            val savedMosaic = if (mosaic != null) Storage.saveJpeg(this@GuardService, mosaic, "mozaik") else null
             val topic = Prefs.topic(this@GuardService)
 
-            val summary = if (savedPath != null) {
-                "$kind algılandı; fotoğraf kaydedildi: $savedPath"
-            } else {
-                "$kind algılandı; fotoğraf kaydedilemedi"
+            val summary = buildString {
+                append("$kind algılandı")
+                if (savedJpeg != null) append("; fotoğraf: $savedJpeg") else append("; fotoğraf kaydedilemedi")
+                if (savedMosaic != null) append("; 360 mozaik: $savedMosaic")
+                if (clipOn) append("; klip kaydediliyor (ön ${PRE_SECONDS}sn + sonra ${POST_SECONDS}sn)")
             }
             Prefs.addEvent(this@GuardService, summary)
             broadcastEvent()
             showAlertNotification(title, summary)
 
-            val result = if (jpeg != null) {
+            val attachment = mosaic ?: jpeg
+            val attachmentName = if (mosaic != null) "mozaik.jpg" else "$fileBase.jpg"
+            val result = if (attachment != null) {
                 NtfyClient.sendImage(
                     topic = topic,
                     title = ntfyTitle,
-                    message = "$detail Fotograf ekte; kayit aractaki klasorde.",
-                    jpeg = jpeg,
-                    filename = "$fileBase.jpg"
+                    message = "$detail Fotograf ekte; kayit aractaki SD kartta.",
+                    jpeg = attachment,
+                    filename = attachmentName
                 )
             } else {
                 NtfyClient.sendText(
@@ -410,7 +634,7 @@ class GuardService : Service(), LifecycleOwner {
                 Prefs.addEvent(this@GuardService, "ntfy gönderilemedi: ${result.exceptionOrNull()?.message ?: "bilinmeyen hata"}")
                 broadcastEvent()
             }
-            updateNotification("Nöbet aktif • algılama çalışıyor")
+            updateNotification(activeNotificationText())
         }
     }
 
