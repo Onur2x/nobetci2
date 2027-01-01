@@ -7,8 +7,9 @@ import android.os.Looper
 /**
  * BYD AVM (çevre kamerası) tanılaması: bmmcamera.jar var mı, AVMCamera sınıfı yükleniyor mu,
  * BmmCameraInfo etiket→kimlik tablosu ne, her kanaldan gerçekten kare alınabiliyor mu
- * (open + addTexture + startPreview + EGL okuma)? Alınan deneme kareleri kayıt klasörüne
- * "avm_id<N>_*.jpg" olarak yazılır. Sonuç "Kamera" butonunda gösterilir.
+ * (pano_h için kanal 5'te 5120x960 şerit addPreviewSurface, 1..4'te addTexture;
+ * pano_h yoksa rvs/rear/front addPreviewSurface) ve EGL okuma? Alınan deneme kareleri kayıt
+ * klasörüne "avm_id<N>_*.jpg" olarak yazılır. Sonuç "Kamera" butonunda gösterilir.
  */
 object AvmProbe {
 
@@ -28,6 +29,10 @@ object AvmProbe {
                     } else {
                         sb.append("Etiketler: ").append(tags.joinToString(", ") { "${it.first}→${it.second}" }).append('\n')
                     }
+                    sb.append("pano_h: ").append(BydAvm.cameraIdFor("pano_h"))
+                        .append(" • rvs: ").append(BydAvm.cameraIdFor("rvs"))
+                        .append(" • rear: ").append(BydAvm.cameraIdFor("rear"))
+                        .append(" • front: ").append(BydAvm.cameraIdFor("front")).append('\n')
                     val ids = BydAvm.resolveIds().take(6)
                     sb.append("Denenen kanallar: ").append(ids.joinToString(", ")).append('\n')
                     val okList = ArrayList<Int>()
@@ -35,14 +40,15 @@ object AvmProbe {
                         val r = AvmEglReader.capture(id, 3500L, 70)
                         val name = BydAvm.channelName(id)
                         val jpg = r.jpeg
+                        val path = if (r.path != null) " [${r.path}]" else ""
                         if (jpg != null) {
                             okList.add(id)
                             val saved = Storage.saveJpeg(app, jpg, "avm_id$id")
-                            sb.append("  id=$id ($name): KARE OK ${jpg.size} B ${r.ms} ms slot=${r.slot}")
+                            sb.append("  id=$id ($name): KARE OK ${jpg.size} B ${r.ms} ms slot=${r.slot}$path")
                             if (saved != null) sb.append(" → $saved")
                             sb.append('\n')
                         } else {
-                            sb.append("  id=$id ($name): HATA ${r.error ?: "bilinmiyor"} (${r.ms} ms)\n")
+                            sb.append("  id=$id ($name): HATA ${r.error ?: "bilinmiyor"} (${r.ms} ms)$path\n")
                         }
                     }
                     working = okList

@@ -13,6 +13,7 @@ import android.opengl.GLES20
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.view.Surface
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -24,7 +25,12 @@ import java.util.concurrent.TimeUnit
  * BYD AVMCamera önizlemesinden kare okur: SurfaceTexture (GL_TEXTURE_EXTERNAL_OES) →
  * EGL shader → glReadPixels RGBA → dikey çevirme → 640x480 Bitmap JPEG.
  *
- * AVMCamera.startPreview() yalnız bir çıkış (SurfaceTexture) eklendiyse çalışır.
+ * 0.8.0 (Yoldaş Araç 0.15.50 çalışan yolu):
+ *  - Kamera kimliği BmmCameraInfo.getCameraId("pano_h") ile alınır (kanal numarası değil).
+ *  - Kanal 1..4: addTexture(SurfaceTexture, kanal) + startPreview().
+ *  - Kanal 5: "electro" yolu — setPreviewSize(5120, 960) + addPreviewSurface(Surface, 0) +
+ *    startPreview(); gelen 5120x960 şerit 4 dilime bölünüp 2x2 mozaik olarak okunur.
+ *  - pano_h yoksa "rvs"/"rear"/"front" tek kamerası addPreviewSurface(Surface, 0) ile.
  * Tüm EGL çağrıları tek bir GL iş parçacığında yapılır. Her yakalama kamerayı açar,
  * kareyi alır, kapatır; böylece kanallar sırayla güvenle okunur.
  */
@@ -32,6 +38,9 @@ object AvmEglReader {
 
     const val FRAME_W = 640
     const val FRAME_H = 480
+    const val STRIP_W = 5120
+    const val STRIP_H = 960
+    const val STRIP_SLICES = 4
 
     private const val GL_TEXTURE_EXTERNAL_OES = 0x8D65
     private const val EGL_OPENGL_ES2_BIT = 4
@@ -55,58 +64,114 @@ object AvmEglReader {
             "  gl_FragColor = texture2D(s, vTex);\n" +
             "}\n"
 
-    class Result(val jpeg: ByteArray?, val slot: Int, val ms: Long, val error: String?) {
+    class Result(
+        val jpeg: ByteArray?,
+        val slot: Int,
+        val ms: Long,
+        val error: String?,
+        val path: String? = null
+    ) {
         val ok: Boolean get() = jpeg != null
     }
 
-    /** Tek kare yakalar. Hata durumunda jpeg null, error kısa açıklamadır. Hızlı döner. */
-    fun capture(id: Int, timeoutMs: Long = 5000L, quality: Int = 72, rotationDegrees: Int = 0): Result {
+    /** Kanal (1..5) için tek kare yakalar. Hata durumunda jpeg null, error kısa açıklamadır. */
+    fun capture(channel: Int, timeoutMs: Long = 5000L, quality: Int = 72, rotationDegrees: Int = 0): Result {
         val t0 = System.currentTimeMillis()
         BydAvm.init()
         if (!BydAvm.ready()) {
-            return Result(null, -1, 0, "AVMCamera yok: ${BydAvm.status()}")
+            return Result(null, -1, 0, "AVMCamera yok: ${BydAvm.status()}", null)
         }
         return try {
             glThreadte {
-                captureOnGl(id, timeoutMs, quality, rotationDegrees, t0)
+                captureOnGl(channel, timeoutMs, quality, rotationDegrees, t0)
             }
         } catch (t: Throwable) {
-            Result(null, -1, System.currentTimeMillis() - t0, BydAvm.brief(t))
+            Result(null, -1, System.currentTimeMillis() - t0, BydAvm.brief(t), null)
         }
     }
 
-    private fun captureOnGl(id: Int, timeoutMs: Long, quality: Int, rotationDegrees: Int, t0: Long): Result {
+    private fun captureOnGl(channel: Int, timeoutMs: Long, quality: Int, rotationDegrees: Int, t0: Long): Result {
         val reader = GlReader()
         var cam: BydAvm.Camera? = null
+        var surface: Surface? = null
         var slot = -1
+        var path: String? = null
         try {
             reader.setup()
-            cam = BydAvm.open(id)
-            if (cam == null) return Result(null, -1, System.currentTimeMillis() - t0, "open($id) başarısız")
-            // Önce kanal kimliği, sonra bilinen slotlar denenir.
-            val slots = LinkedHashSet<Int>().apply {
-                add(id)
-                for (s in intArrayOf(1, 0, 2, 3, 4, 5, 6)) add(s)
+            val tag = BydAvm.tagForChannel(channel)
+                ?: return Result(null, -1, System.currentTimeMillis() - t0, "kanal $channel için kamera etiketi yok", null)
+            val camId = BydAvm.cameraIdFor(tag)
+            if (camId < 0) {
+                return Result(null, -1, System.currentTimeMillis() - t0, "getCameraId(\"$tag\") < 0", null)
             }
-            var added = false
-            for (s in slots) {
-                if (cam.addTexture(reader.surfaceTexture(), s)) {
-                    added = true
-                    slot = s
-                    break
+            cam = BydAvm.open(camId)
+                ?: return Result(null, -1, System.currentTimeMillis() - t0, "open($camId) başarısız ($tag)", null)
+            var lastEvent = 0
+            cam.setEventCallback { code -> if (code in BydAvm.DEATH_EVENTS) lastEvent = code }
+            val pano = tag == "pano_h"
+            val strip = pano && channel == 5
+            val started: Boolean
+            if (strip) {
+                // "electro" yolu: 5120x960 şerit tek Surface'e akar; 4 dilim 2x2 mozaik okunur.
+                reader.setBufferSize(STRIP_W, STRIP_H)
+                cam.setPreviewSize(STRIP_W, STRIP_H)
+                val s = Surface(reader.surfaceTexture())
+                surface = s
+                if (!cam.addPreviewSurface(s, 0)) {
+                    return Result(null, -1, System.currentTimeMillis() - t0, "addPreviewSurface(şerit) reddedildi", null)
                 }
+                slot = 0
+                path = "serit addPreviewSurface(0) ${STRIP_W}x$STRIP_H"
+                started = cam.startPreview()
+            } else if (pano) {
+                reader.setBufferSize(1280, 960)
+                val slots = LinkedHashSet<Int>().apply {
+                    add(channel)
+                    for (s in 1..5) add(s)
+                }
+                for (s in slots) {
+                    if (cam.addTexture(reader.surfaceTexture(), s)) {
+                        slot = s
+                        path = "addTexture($s)"
+                        break
+                    }
+                }
+                if (slot < 0) {
+                    // addTexture reddedilirse YolKamerasi'ndaki addPreviewSurface yolu.
+                    cam.setPreviewSize(1280, 960)
+                    val s = Surface(reader.surfaceTexture())
+                    surface = s
+                    if (!cam.addPreviewSurface(s, 0)) {
+                        return Result(null, -1, System.currentTimeMillis() - t0, "addTexture/addPreviewSurface reddedildi (kanal $channel)", null)
+                    }
+                    slot = 0
+                    path = "addPreviewSurface(0) 1280x960"
+                }
+                started = cam.startPreview()
+            } else {
+                // pano_h yok: rvs/rear/front tek kamerası (YolKamerasi yolu).
+                val w = if (tag == "rvs") 768 else 1280
+                val h = if (tag == "rvs") 480 else 960
+                reader.setBufferSize(w, h)
+                cam.setPreviewSize(w, h)
+                val s = Surface(reader.surfaceTexture())
+                surface = s
+                if (!cam.addPreviewSurface(s, 0)) {
+                    return Result(null, -1, System.currentTimeMillis() - t0, "addPreviewSurface reddedildi ($tag)", null)
+                }
+                slot = 0
+                path = "addPreviewSurface(0) ${w}x$h"
+                started = cam.startPreview()
             }
-            if (!added) return Result(null, -1, System.currentTimeMillis() - t0, "addTexture reddedildi (id=$id)")
-            try {
-                val ev = Class.forName("android.hardware.AVMCamera\$IEventCallback", true, cam.javaClass.classLoader)
-                cam.javaClass.getMethod("setEventCallback", ev).invoke(cam, null as Any?)
-            } catch (_: Throwable) {
+            if (!started) {
+                val ev = if (lastEvent != 0) ", olay=$lastEvent" else ""
+                return Result(null, slot, System.currentTimeMillis() - t0, "startPreview başarısız (kanal=$channel, $path$ev)", path)
             }
-            if (!cam.startPreview()) return Result(null, slot, System.currentTimeMillis() - t0, "startPreview failed (id=$id, slot=$slot)")
             if (!reader.waitFrame(maxOf(500L, timeoutMs))) {
-                return Result(null, slot, System.currentTimeMillis() - t0, "kare gelmedi (${timeoutMs}ms, id=$id)")
+                val ev = if (lastEvent != 0) ", olay=$lastEvent" else ""
+                return Result(null, slot, System.currentTimeMillis() - t0, "kare gelmedi (${timeoutMs}ms, kanal=$channel, $path$ev)", path)
             }
-            val raw = reader.read(FRAME_W, FRAME_H)
+            val raw = if (strip) reader.readMosaic(FRAME_W, FRAME_H) else reader.read(FRAME_W, FRAME_H)
             // glReadPixels alt satırdan başlar: dikey çevir.
             val rgba = ByteArray(raw.size)
             val rowBytes = FRAME_W * 4
@@ -125,13 +190,17 @@ object AvmEglReader {
             val q = quality.coerceIn(10, 100)
             val ok = finalBmp.compress(Bitmap.CompressFormat.JPEG, q, out)
             finalBmp.recycle()
-            if (!ok) return Result(null, slot, System.currentTimeMillis() - t0, "jpeg sıkıştırma başarısız")
-            return Result(out.toByteArray(), slot, System.currentTimeMillis() - t0, null)
+            if (!ok) return Result(null, slot, System.currentTimeMillis() - t0, "jpeg sıkıştırma başarısız", path)
+            return Result(out.toByteArray(), slot, System.currentTimeMillis() - t0, null, path)
         } catch (t: Throwable) {
-            return Result(null, slot, System.currentTimeMillis() - t0, BydAvm.brief(t))
+            return Result(null, slot, System.currentTimeMillis() - t0, BydAvm.brief(t), path)
         } finally {
             try {
                 cam?.close()
+            } catch (_: Throwable) {
+            }
+            try {
+                surface?.release()
             } catch (_: Throwable) {
             }
             try {
@@ -253,7 +322,8 @@ object AvmEglReader {
             }
             st = SurfaceTexture(tex).apply {
                 setDefaultBufferSize(1280, 960)
-                setOnFrameAvailableListener { frameLatch.countDown() }
+                // GL iş parçacığı waitFrame içinde bloke olduğundan dinleyici ana looper'a verilir.
+                setOnFrameAvailableListener({ frameLatch.countDown() }, Handler(Looper.getMainLooper()))
             }
         }
 
@@ -269,11 +339,39 @@ object AvmEglReader {
 
         fun surfaceTexture(): SurfaceTexture = st ?: throw IllegalStateException("yüzey yok")
 
+        /** Üretici (AVMCamera) bağlanmadan önce SurfaceTexture tampon boyutu. */
+        fun setBufferSize(w: Int, h: Int) {
+            st?.setDefaultBufferSize(w, h)
+        }
+
         fun waitFrame(timeoutMs: Long): Boolean = try {
             frameLatch.await(maxOf(200L, timeoutMs), TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
+        }
+
+        private fun bindQuad() {
+            val q = quad!!
+            q.position(0)
+            GLES20.glEnableVertexAttribArray(aPos)
+            GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, q)
+            q.position(2)
+            GLES20.glEnableVertexAttribArray(aTex)
+            GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 16, q)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GL_TEXTURE_EXTERNAL_OES, tex)
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "s"), 0)
+        }
+
+        private fun readPixels(w: Int, h: Int): ByteArray {
+            GLES20.glFinish()
+            val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+            GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+            val out = ByteArray(w * h * 4)
+            buf.position(0)
+            buf.get(out)
+            return out
         }
 
         fun read(w: Int, h: Int): ByteArray {
@@ -285,25 +383,42 @@ object AvmEglReader {
             GLES20.glClearColor(0f, 0f, 0f, 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             GLES20.glUseProgram(program)
-            val q = quad!!
-            q.position(0)
-            GLES20.glEnableVertexAttribArray(aPos)
-            GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 16, q)
-            q.position(2)
-            GLES20.glEnableVertexAttribArray(aTex)
-            GLES20.glVertexAttribPointer(aTex, 2, GLES20.GL_FLOAT, false, 16, q)
+            bindQuad()
             GLES20.glUniformMatrix4fv(uM, 1, false, mat, 0)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GL_TEXTURE_EXTERNAL_OES, tex)
-            GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "s"), 0)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-            GLES20.glFinish()
-            val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
-            GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
-            val out = ByteArray(w * h * 4)
-            buf.position(0)
-            buf.get(out)
-            return out
+            return readPixels(w, h)
+        }
+
+        /**
+         * 5120x960 şeridi 4 dilime böler (her dilim 1/4 genişlik) ve Yoldaş'taki gibi
+         * 2x2 mozaik olarak çizer: dilim 0 sol üst, 1 sağ üst, 2 sol alt, 3 sağ alt.
+         */
+        fun readMosaic(w: Int, h: Int): ByteArray {
+            frameLatch = CountDownLatch(1)
+            val s = st!!
+            s.updateTexImage()
+            s.getTransformMatrix(mat)
+            GLES20.glViewport(0, 0, w, h)
+            GLES20.glClearColor(0f, 0f, 0f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            GLES20.glUseProgram(program)
+            bindQuad()
+            val halfW = w / 2
+            val halfH = h / 2
+            val slice = FloatArray(16)
+            val comb = FloatArray(16)
+            for (k in 0 until STRIP_SLICES) {
+                Matrix.setIdentityM(slice, 0)
+                Matrix.translateM(slice, 0, k / STRIP_SLICES.toFloat(), 0f, 0f)
+                Matrix.scaleM(slice, 0, 1f / STRIP_SLICES, 1f, 1f)
+                Matrix.multiplyMM(comb, 0, mat, 0, slice, 0)
+                GLES20.glUniformMatrix4fv(uM, 1, false, comb, 0)
+                val sx = (k % 2) * halfW
+                val sy = if (k < 2) halfH else 0
+                GLES20.glViewport(sx, sy, halfW, halfH)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            }
+            return readPixels(w, h)
         }
 
         fun release() {
