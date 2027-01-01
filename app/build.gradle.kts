@@ -3,7 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersionName = "0.7.1"
+val appVersionName = "0.7.2"
 val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1
 
 android {
@@ -71,4 +71,6 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("org.tensorflow:tensorflow-lite-task-vision:0.4.4")
     implementation("org.tensorflow:tensorflow-lite-support:0.4.4")
+    // Panel canlılık testi köprüsü (genel MQTT aktarıcısına abone olmak için)
+    implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
 }

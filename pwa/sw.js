@@ -1,7 +1,7 @@
 /* Nöbetçi PWA service worker — yalnızca çevrimdışı kabuk önbelleği.
  * Canlı veri ntfy.sh'den gelir; burada push sunucusu yoktur.
  */
-var CACHE = 'nobetci-shell-v4';
+var CACHE = 'nobetci-shell-v5';
 var SHELL = [
   './',
   './index.html',

@@ -155,6 +155,10 @@ class GuardService : Service(), LifecycleOwner {
 
         isRunning = true
         ensureForeground()
+        try {
+            PanelLink.start(this, Prefs.topic(this))
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -266,6 +270,10 @@ class GuardService : Service(), LifecycleOwner {
 
     override fun onDestroy() {
         isRunning = false
+        try {
+            PanelLink.stop()
+        } catch (_: Throwable) {
+        }
         cancelWatchdog()
         AlarmPlayer.stop()
         stopCamera()

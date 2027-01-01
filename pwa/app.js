@@ -400,22 +400,102 @@
     if (ok) {
       els.btnTest.textContent = 'Canlılık testi';
       els.btnTest.disabled = false;
-      setTestResult('Canlı — test mesajı gönderildi ve ' + ms + ' ms içinde canlı akıştan geri geldi (' + clock(Math.floor(Date.now() / 1000)) + ').');
-      toast('Canlı test başarılı — bağlantı canlı');
+      setTestResult('Canlı — telefon → araç → panel turu ' + ms + ' ms sürdü; araç yanıtı canlı akıştan geldi (' + clock(Math.floor(Date.now() / 1000)) + ').');
+      toast('Canlı test başarılı — araçtan canlı yanıt geldi');
     } else {
       els.btnTest.textContent = 'Canlılık testi';
       els.btnTest.disabled = false;
-      setTestResult('Cevap gelmedi: test mesajı gönderildi ama 10 sn içinde canlı akıştan dönmedi. Bağlantı canlı olmayabilir; birkaç saniye sonra tekrar dene.');
-      toast('Canlı test başarısız: yanıt gelmedi');
+      setTestResult('Araçtan yanıt gelmedi (15 sn). Nöbet açık mı ve araç internete bağlı mı? Panelin kendi canlı bağlantısı: ' +
+        (state.connected ? 'açık' : 'kapalı') + '.');
+      toast('Canlı test başarısız: araçtan yanıt gelmedi');
     }
+  }
+
+  // ----- minimal MQTT yayıncısı (yalnızca test isteği göndermek için) -----
+
+  function mqttString(s) {
+    var b = new TextEncoder().encode(s);
+    var out = new Uint8Array(2 + b.length);
+    out[0] = (b.length >> 8) & 255;
+    out[1] = b.length & 255;
+    out.set(b, 2);
+    return out;
+  }
+
+  function mqttVarInt(n) {
+    var out = [];
+    do {
+      var d = n % 128;
+      n = Math.floor(n / 128);
+      if (n > 0) d |= 128;
+      out.push(d);
+    } while (n > 0);
+    return out;
+  }
+
+  function mqttPacket(type, body) {
+    var len = mqttVarInt(body.length);
+    var out = new Uint8Array(1 + len.length + body.length);
+    out[0] = type;
+    out.set(len, 1);
+    out.set(body, 1 + len.length);
+    return out;
+  }
+
+  function concatBytes(a, b) {
+    var o = new Uint8Array(a.length + b.length);
+    o.set(a, 0);
+    o.set(b, a.length);
+    return o;
+  }
+
+  /** Ücretsiz genel MQTT aktarıcısı (broker.emqx.io) üzerinden araca tek yönlü "ping" yayınlar. */
+  function mqttPublish(topic, payload) {
+    return new Promise(function (resolve, reject) {
+      var ws;
+      try {
+        ws = new WebSocket('wss://broker.emqx.io:8084/mqtt', 'mqtt');
+      } catch (e) {
+        reject(new Error('tarayıcı WebSocket açamadı'));
+        return;
+      }
+      ws.binaryType = 'arraybuffer';
+      var done = false;
+      var timer = setTimeout(function () { finish(new Error('aktarıcıya bağlanılamadı')); }, 8000);
+      function finish(err) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { ws.close(); } catch (e) { /* yok */ }
+        if (err) reject(err); else resolve();
+      }
+      ws.onopen = function () {
+        // CONNECT: MQTT 3.1.1, clean session, keepalive 60 sn, rastgele istemci kimliği
+        var body = concatBytes(
+          new Uint8Array([0, 4, 77, 81, 84, 84, 4, 2, 0, 60]),
+          mqttString('nobetci-pwa-' + Math.random().toString(36).slice(2, 10))
+        );
+        try { ws.send(mqttPacket(0x10, body)); } catch (e) { finish(new Error('bağlantı paketi gönderilemedi')); }
+      };
+      ws.onmessage = function (ev) {
+        var b = new Uint8Array(ev.data);
+        if (!b.length) return;
+        var type = b[0] >> 4;
+        if (type === 2) { // CONNACK
+          if ((b[3] & 1) !== 0) { finish(new Error('aktarıcı bağlantıyı reddetti')); return; }
+          try {
+            ws.send(mqttPacket(0x30, concatBytes(mqttString(topic), new TextEncoder().encode(payload))));
+          } catch (e) { finish(new Error('test isteği gönderilemedi')); return; }
+          setTimeout(function () { finish(null); }, 250);
+        }
+      };
+      ws.onerror = function () { finish(new Error('aktarıcıya erişilemedi')); };
+      ws.onclose = function () { finish(new Error('aktarıcı bağlantıyı kapattı')); };
+    });
   }
 
   function runLiveTest() {
     if (!state.topic) return;
-    if (!state.connected) {
-      setTestResult('Şu an canlı bağlantı yok (üstteki durum "Canlı" değil). Bağlantı kurulunca tekrar dene.');
-      return;
-    }
     if (state.pendingTest) return;
     var sentAt = window.performance && performance.now ? performance.now() : Date.now();
     var nonce = Math.random().toString(36).slice(2, 10);
@@ -423,22 +503,22 @@
     state.pendingTest = pending;
     els.btnTest.disabled = true;
     els.btnTest.textContent = 'Test ediliyor…';
-    setTestResult('Test mesajı gönderiliyor…');
+    setTestResult('Test isteği araca gönderiliyor…');
     pending.timer = setTimeout(function () {
       if (state.pendingTest === pending) finishLiveTest(false, null, '');
-    }, 10000);
+    }, 15000);
 
-    // ntfy.sh tarayıcı kaynaklı POST/PUT isteklerini engeller (Origin/Referer başlığı);
-    // bu yüzden yayın, başlık göndermeyen düz bir GET ile yapılır (yanıt okunmaz, nonce ile eşlenir).
-    var url = NTFY + '/' + encodeURIComponent(state.topic) + '/publish' +
-      '?message=' + encodeURIComponent('Panel canli test ' + nonce) + // nonce eşleşmesi için
-      '&title=' + encodeURIComponent('Nobetci: Panel testi') +
-      '&priority=2&tags=shield&cache=no';
-    fetch(url, { method: 'GET', mode: 'no-cors', cache: 'no-store', referrerPolicy: 'no-referrer', credentials: 'omit' })
-      .catch(function (e) {
-        if (state.pendingTest === pending) finishLiveTest(false, null, '');
-        setTestResult('Test mesajı gönderilemedi (' + ((e && e.message) || 'ağ hatası') + '). İnternetini kontrol et.');
-      });
+    mqttPublish('nobetci/cmd/' + state.topic, 'ping:' + nonce).then(function () {
+      if (state.pendingTest === pending) setTestResult('İstek araca ulaştı; araç yanıtı canlı akıştan bekleniyor…');
+    }, function (e) {
+      if (state.pendingTest !== pending) return;
+      clearTimeout(pending.timer);
+      state.pendingTest = null;
+      els.btnTest.disabled = false;
+      els.btnTest.textContent = 'Canlılık testi';
+      setTestResult('Test isteği araca iletilemedi (' + ((e && e.message) || 'ağ hatası') + '). Panelin kendi canlı bağlantısı: ' +
+        (state.connected ? 'açık' : 'kapalı') + '. İnternetini kontrol et.');
+    });
   }
 
   // ----- olaylar -----
