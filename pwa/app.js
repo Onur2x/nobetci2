@@ -423,7 +423,7 @@
     } else {
       els.btnTest.textContent = 'Canlılık testi';
       els.btnTest.disabled = false;
-      setTestResult('Araçtan yanıt gelmedi (15 sn). Nöbet açık mı ve araç internete bağlı mı? Panelin kendi canlı bağlantısı: ' +
+      setTestResult('İstek MQTT aktarıcısına gitti; araçtan yanıt gelmedi (15 sn). Araçta nöbet açık mı, uygulama çalışıyor ve araca internet geliyor mu? Araçta Nöbetçi ekranındaki "Panel köprüsü" satırı "bağlı (WSS/TCP)" olmalı; "Son Olaylar"da da bağlantı durumu yazar. Panelin kendi canlı bağlantısı: ' +
         (state.connected ? 'açık' : 'kapalı') + '.');
       toast('Canlı test başarısız: araçtan yanıt gelmedi');
     }

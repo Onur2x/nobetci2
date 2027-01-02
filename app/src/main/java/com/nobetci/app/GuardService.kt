@@ -228,6 +228,11 @@ class GuardService : Service(), LifecycleOwner {
                 }
                 // Ağ kopukken kuyruğa alınan uyarıları gönder.
                 flushOutbox()
+                // Panel köprüsü döngüsü bir sebeple durmuşsa yeniden başlat (çalışıyorsa etkisiz).
+                try {
+                    PanelLink.start(this, Prefs.topic(this))
+                } catch (_: Throwable) {
+                }
                 return START_STICKY
             }
             ACTION_RELOAD_CAMERA -> {

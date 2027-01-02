@@ -145,6 +145,13 @@ class MainActivity : AppCompatActivity() {
                     val fresh = Prefs.newTopic()
                     Prefs.setTopic(this, fresh)
                     binding.tvTopic.text = fresh
+                    // Nöbet sürüyorsa panel köprüsünü yeni konuya bağla.
+                    if (GuardService.isRunning) {
+                        try {
+                            PanelLink.start(this, fresh)
+                        } catch (_: Throwable) {
+                        }
+                    }
                     Toast.makeText(this, "Yeni konu üretildi; telefonda güncelle", Toast.LENGTH_LONG).show()
                 }
                 .show()
@@ -730,6 +737,11 @@ class MainActivity : AppCompatActivity() {
         val running = GuardService.isRunning
         val autoGuard = Prefs.autoGuard(this)
         if (running) {
+            // Panel köprüsü döngüsü çalışmıyorsa (ör. konu değiştiyse) başlat; çalışıyorsa etkisiz.
+            try {
+                PanelLink.start(this, Prefs.topic(this))
+            } catch (_: Throwable) {
+            }
             val autoSource = Prefs.guardSource(this) == Prefs.SOURCE_AUTO
             binding.tvStatus.text = if (autoSource) "OTOMATİK NÖBET AKTİF" else "NÖBET AKTİF"
             binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.success))
@@ -737,14 +749,15 @@ class MainActivity : AppCompatActivity() {
                 (if (autoSource) "Araç kapandığı için otomatik başladı; ekran yanınca (araç açılınca) kendiliğinden biter. " else "Elle başlatıldı. ") +
                 "Hareket algılama: " +
                 (if (Prefs.motionEnabled(this)) "açık" else "kapalı") +
-                ". Uygulamayı kapatsan veya ekranı kilitlesen bile nöbet sürer."
+                ". Panel köprüsü: ${PanelLink.statusText()}. " +
+                "Uygulamayı kapatsan veya ekranı kilitlesen bile nöbet sürer."
         } else {
             binding.tvStatus.text = "NÖBET BEKLEMEDE"
             binding.tvStatus.setTextColor(ContextCompat.getColor(this, R.color.text_muted))
             binding.tvStatusDetail.text = if (autoGuard) {
-                "Otomatik nöbet açık: ekran kapanınca ${Prefs.autoDelaySec(this)} saniye sonra nöbet kendiliğinden başlar, ekran yanınca biter. Elle de başlatabilirsin."
+                "Otomatik nöbet açık: ekran kapanınca ${Prefs.autoDelaySec(this)} saniye sonra nöbet kendiliğinden başlar, ekran yanınca biter. Elle de başlatabilirsin. Panel köprüsü nöbet başlayınca açılır."
             } else {
-                "Nöbet henüz başlamadı. Başlattığında servis arka planda çalışır."
+                "Nöbet henüz başlamadı. Başlattığında servis arka planda çalışır; panel köprüsü de o zaman açılır."
             }
         }
         binding.btnStart.isEnabled = !running
