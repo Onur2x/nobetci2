@@ -27,6 +27,8 @@ object Prefs {
     const val SOURCE_MANUAL = "manual"
     const val SOURCE_AUTO = "auto"
     private const val KEY_EVENTS = "events"
+    private const val KEY_LAST_ALIVE = "last_alive_wall"
+    private const val KEY_LAST_HEARTBEAT = "last_heartbeat_wall"
     private const val TOPIC_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 
     private fun p(context: Context): SharedPreferences =
@@ -150,7 +152,20 @@ object Prefs {
 
     fun addEvent(context: Context, message: String) {
         val stamp = SimpleDateFormat("dd.MM HH:mm:ss", Locale("tr", "TR")).format(Date())
-        val lines = (events(context).lines().filter { it.isNotBlank() } + "$stamp  $message").takeLast(8)
+        // Tanılama için son 40 satır tutulur (araç kapanınca ne olduğu sonradan okunabilsin).
+        val lines = (events(context).lines().filter { it.isNotBlank() } + "$stamp  $message").takeLast(40)
         p(context).edit().putString(KEY_EVENTS, lines.joinToString("\n")).apply()
+    }
+
+    /** Nöbet servisinin son hayatta olduğu an (duvar saati ms); süreç ölümünü fark etmek için. */
+    fun lastAliveWall(context: Context): Long = p(context).getLong(KEY_LAST_ALIVE, 0L)
+    fun setLastAliveWall(context: Context, value: Long) {
+        p(context).edit().putLong(KEY_LAST_ALIVE, value).apply()
+    }
+
+    /** Son başarılı/denenen canlılık ("Nöbet aktif") mesajı anı; gecikmişse bekçi turunda hemen gönderilir. */
+    fun lastHeartbeatWall(context: Context): Long = p(context).getLong(KEY_LAST_HEARTBEAT, 0L)
+    fun setLastHeartbeatWall(context: Context, value: Long) {
+        p(context).edit().putLong(KEY_LAST_HEARTBEAT, value).apply()
     }
 }

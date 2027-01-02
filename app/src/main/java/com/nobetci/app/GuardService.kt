@@ -121,14 +121,23 @@ class GuardService : Service(), LifecycleOwner {
     private var lastPersonCheckAt = 0L
     private var lastClipFrameAt = 0L
     @Volatile
-    private var lastHeartbeatAt = 0L
-    @Volatile
     private var startAnnounced = false
     /** Servis kamera ön plan türüyle başlatılabildi mi (arka planda kamera erişimi için gerekir). */
     @Volatile
     private var cameraTypeAllowed = false
 
     private val latestByCamera = ConcurrentHashMap<String, ByteArray>()
+
+    /** Her dakika "son hayatta" anını yazar; süreç öldürülüp geri gelirse aradaki boşluk görünür. */
+    private val aliveTicker = object : Runnable {
+        override fun run() {
+            try {
+                Prefs.setLastAliveWall(this@GuardService, System.currentTimeMillis())
+            } catch (_: Throwable) {
+            }
+            mainHandler.postDelayed(this, 60_000L)
+        }
+    }
 
     // BYD AVM (bmmcamera.jar) yolu: CameraX kamerayı görmüyorsa ya da kullanıcı "avm:N" seçtiyse.
     @Volatile
@@ -157,6 +166,23 @@ class GuardService : Service(), LifecycleOwner {
 
         isRunning = true
         ensureForeground()
+        // Tanılama: nöbet açıkken servis (süreç) arada ölmüş mü, ne kadar süre yokmuş?
+        try {
+            val now = System.currentTimeMillis()
+            val prevAlive = Prefs.lastAliveWall(this)
+            if (Prefs.guardEnabled(this) && prevAlive > 0 && now - prevAlive > 3 * 60_000L) {
+                val gapMin = ((now - prevAlive) / 60_000L).coerceAtLeast(1)
+                Prefs.addEvent(this, "Nöbet servisi arada kapalıydı (~$gapMin dk); yeniden başladı")
+            }
+            Prefs.setLastAliveWall(this, now)
+        } catch (_: Throwable) {
+        }
+        mainHandler.removeCallbacks(aliveTicker)
+        mainHandler.postDelayed(aliveTicker, 60_000L)
+        try {
+            NetWatch.start(this)
+        } catch (_: Throwable) {
+        }
         try {
             PanelLink.start(this, Prefs.topic(this))
         } catch (_: Throwable) {
@@ -220,13 +246,14 @@ class GuardService : Service(), LifecycleOwner {
                 scheduleWatchdog()
                 if (!cameraBound && !transitioning && Prefs.motionEnabled(this)) startCamera()
                 // Canlılık: kullanıcının seçtiği aralıkta (varsayılan 15 dk) "Nöbet aktif" + konum.
-                val nowElapsed = SystemClock.elapsedRealtime()
+                // Zaman duvar saatinden ölçülür: süreç öldürülüp bekçi alarmıyla döndüyse ya da
+                // araç kapanıp bağlantı koptuysa gecikmiş canlılık ilk turda hemen gönderilir.
                 val hbMs = Prefs.heartbeatMin(this) * 60_000L
-                if (lastHeartbeatAt == 0L) {
-                    lastHeartbeatAt = nowElapsed
-                } else if (nowElapsed - lastHeartbeatAt >= hbMs) {
-                    lastHeartbeatAt = nowElapsed
-                    sendStatus("Nobetci: Nobet aktif", "Nobet aktif; kamera ve algilama calisiyor.")
+                val wallNow = System.currentTimeMillis()
+                val lastWall = Prefs.lastHeartbeatWall(this)
+                if (lastWall == 0L || wallNow - lastWall >= hbMs) {
+                    Prefs.setLastHeartbeatWall(this, wallNow)
+                    sendStatus("Nobetci: Nobet aktif", "Nobet aktif; kamera ve algilama calisiyor.", heartbeat = true)
                 }
                 // Ağ kopukken kuyruğa alınan uyarıları gönder.
                 flushOutbox()
@@ -285,6 +312,14 @@ class GuardService : Service(), LifecycleOwner {
     override fun onDestroy() {
         isRunning = false
         try {
+            mainHandler.removeCallbacks(aliveTicker)
+        } catch (_: Throwable) {
+        }
+        try {
+            NetWatch.stop()
+        } catch (_: Throwable) {
+        }
+        try {
             PanelLink.stop()
         } catch (_: Throwable) {
         }
@@ -329,7 +364,6 @@ class GuardService : Service(), LifecycleOwner {
         AlarmPlayer.stop()
         stopCamera()
         startAnnounced = false
-        lastHeartbeatAt = 0L
         updateNotification("Otomatik nöbet beklemede — ekran kapanınca başlar")
         broadcastEvent()
     }
@@ -1079,14 +1113,14 @@ class GuardService : Service(), LifecycleOwner {
     private fun announceStart(auto: Boolean) {
         if (startAnnounced) return
         startAnnounced = true
-        lastHeartbeatAt = SystemClock.elapsedRealtime()
+        Prefs.setLastHeartbeatWall(this, System.currentTimeMillis())
         sendStatus(
             "Nobetci: Nobet basladi",
             if (auto) "Nobet basladi (otomatik, arac kapandi)." else "Nobet basladi (elle)."
         )
     }
 
-    private fun sendStatus(title: String, message: String) {
+    private fun sendStatus(title: String, message: String, heartbeat: Boolean = false) {
         val topic = Prefs.topic(this)
         scope.launch {
             val locLine = LocationHelper.forMessage(this@GuardService)
@@ -1103,6 +1137,13 @@ class GuardService : Service(), LifecycleOwner {
                 Prefs.addEvent(
                     this@GuardService,
                     "ntfy durum gönderilemedi${if (queued) "; kuyruğa alındı" else ""}: ${result.exceptionOrNull()?.message ?: "bilinmeyen hata"}"
+                )
+                broadcastEvent()
+            } else if (heartbeat) {
+                // Canlılık tamam: araç kapanınca hangi ağ/köprü durumuyla gönderildiği kayda geçer.
+                Prefs.addEvent(
+                    this@GuardService,
+                    "Canlılık gönderildi (ağ: ${NetWatch.label()}, köprü: ${PanelLink.statusText()})"
                 )
                 broadcastEvent()
             }

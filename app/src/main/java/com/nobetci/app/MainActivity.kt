@@ -31,6 +31,11 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCamera2Interop::class)
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        /** BYD DiLink otomatik başlatma yönetimi (Electro'nun da kullandığı sistem uygulaması). */
+        private const val BYD_AUTOSTART_PKG = "com.byd.appstartmanagement"
+    }
+
     private lateinit var binding: ActivityMainBinding
 
     private var updateChecked = false
@@ -177,6 +182,10 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnBattery.setOnClickListener {
             showBatteryHelp()
+        }
+
+        binding.btnBydAuto.setOnClickListener {
+            openBydAutoStart()
         }
 
         binding.btnStorage.setOnClickListener {
@@ -654,6 +663,29 @@ class MainActivity : AppCompatActivity() {
      * Nöbetçi bu ayara bağlı değildir (kalıcı ön plan servisi + 15 dk bekçi alarmı);
      * burada kullanıcıyı yanıltmadan durumu anlatıp yine de denemesine izin veriyoruz.
      */
+    /**
+     * Electro'nun kullandığı BYD "otomatik başlatma yönetimi" (com.byd.appstartmanagement) ekranı.
+     * Bazı DiLink sürümleri ACC kapanınca yalnızca bu listede izin verilen uygulamaları ayakta tutar.
+     * Paket yoksa uygulama ayarları açılır (pil kısıtlaması / arka planda çalışma).
+     */
+    private fun openBydAutoStart() {
+        val launch = try {
+            packageManager.getLaunchIntentForPackage(BYD_AUTOSTART_PKG)
+        } catch (_: Throwable) {
+            null
+        }
+        if (launch != null) {
+            try {
+                startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                Prefs.addEvent(this, "BYD otomatik başlatma ekranı açıldı")
+                refreshUi()
+                return
+            } catch (_: Throwable) {
+            }
+        }
+        openAppDetailsSettings()
+    }
+
     private fun showBatteryHelp() {
         val pm = getSystemService(PowerManager::class.java)
         val ignoring = pm?.isIgnoringBatteryOptimizations(packageName) == true
@@ -781,6 +813,19 @@ class MainActivity : AppCompatActivity() {
             "IVI desteklemiyorsa sorun değil: nöbet servisi kendi kendine ayakta kalır"
         }
         binding.btnBattery.text = if (ignoring) "Ayarlar" else "Bilgi / Dene"
+
+        val bydAutoIntent = try {
+            packageManager.getLaunchIntentForPackage(BYD_AUTOSTART_PKG)
+        } catch (_: Throwable) {
+            null
+        }
+        if (bydAutoIntent != null) {
+            binding.tvBydAuto.text = "Ekran bulundu: Nöbetçi'yi listede aç (araç kapanınca arka planda kalması için)"
+            binding.btnBydAuto.text = "Aç"
+        } else {
+            binding.tvBydAuto.text = "Bu araçta BYD listesi yok; uygulama ayarlarından pil kısıtlamasını kaldır"
+            binding.btnBydAuto.text = "Ayarlar"
+        }
 
         binding.tvStorage.text = Storage.describeTarget(this)
         binding.btnStorage.text = if (Prefs.storageTreeUri(this) == null) "Klasör seç" else "Değiştir"

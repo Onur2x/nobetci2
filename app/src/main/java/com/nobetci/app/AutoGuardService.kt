@@ -115,6 +115,8 @@ class AutoGuardService : Service() {
         }
         if (pendingStart != null) return
         val delaySec = Prefs.autoDelaySec(this)
+        Prefs.addEvent(this, "Ekran kapandı sinyali; ${delaySec} sn içinde nöbet başlayacak")
+        sendBroadcast(Intent(GuardService.ACTION_EVENT).setPackage(packageName))
         update("Ekran kapandı — $delaySec sn içinde nöbet başlıyor")
         val runnable = Runnable {
             pendingStart = null

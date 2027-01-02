@@ -500,6 +500,44 @@
                         app:cornerRadius="12dp" />
                 </LinearLayout>
 
+                <!-- BYD otomatik başlatma (Electro'nun kullandığı sistem listesi) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="BYD otomatik başlatma"
+                            android:textColor="@color/text"
+                            android:textSize="15sp" />
+
+                        <TextView
+                            android:id="@+id/tvBydAuto"
+                            style="@style/Widget.Nobetci.Body"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Kontrol ediliyor…" />
+                    </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnBydAuto"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Aç"
+                        app:cornerRadius="12dp" />
+                </LinearLayout>
+
                 <!-- Depolama -->
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -570,7 +608,7 @@
                         style="@style/Widget.Nobetci.Body"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="v0.9.2" />
+                        android:text="v0.9.3" />
                 </LinearLayout>
 
                 <TextView
