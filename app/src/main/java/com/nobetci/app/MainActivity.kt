@@ -37,6 +37,7 @@ class MainActivity : AppCompatActivity() {
     private var updateDownloading = false
     private var latestRelease: UpdateManager.ReleaseInfo? = null
     private var awaitingInstallPermission = false
+    private var locationAsked = false
 
     private val eventReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -49,6 +50,17 @@ class MainActivity : AppCompatActivity() {
 
     private val cameraPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { refreshUi() }
+
+    private val locationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+            if (!granted) {
+                Prefs.setLocationEnabled(this, false)
+                Toast.makeText(this, "Konum izni verilmedi; mesajlara konum eklenmeyecek", Toast.LENGTH_LONG).show()
+            }
+            refreshUi()
+        }
 
     private val storagePicker =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
@@ -193,6 +205,23 @@ class MainActivity : AppCompatActivity() {
             refreshUi()
         }
 
+        binding.switchLocation.setOnCheckedChangeListener { _, checked ->
+            Prefs.setLocationEnabled(this, checked)
+            if (checked && !LocationHelper.hasPermission(this)) {
+                locationPermission.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            }
+            refreshUi()
+        }
+
+        binding.btnHeartbeat.setOnClickListener {
+            showHeartbeatPicker()
+        }
+
         binding.switchAuto.setOnCheckedChangeListener { _, checked ->
             Prefs.setAutoGuard(this, checked)
             if (checked) {
@@ -233,6 +262,17 @@ class MainActivity : AppCompatActivity() {
         binding.btnCamera.setOnClickListener {
             showCameraPicker()
         }
+
+        // Konum varsayılan açık: izin yoksa açılışta bir kez iste (ret edilirse ayar kapanır).
+        if (Prefs.locationEnabled(this) && !LocationHelper.hasPermission(this) && !locationAsked) {
+            locationAsked = true
+            locationPermission.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
     }
 
     private fun reloadCameraIfRunning() {
@@ -259,6 +299,37 @@ class MainActivity : AppCompatActivity() {
             .setSingleChoiceItems(labels, checked) { dialog, which ->
                 Prefs.setProximityPercent(this, values[which])
                 dialog.dismiss()
+                refreshUi()
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
+
+    private fun showHeartbeatPicker() {
+        val values = intArrayOf(5, 10, 15, 30)
+        val labels = arrayOf(
+            "5 dakika — sık canlılık (daha çok veri)",
+            "10 dakika",
+            "15 dakika — önerilen (panel 75 dk sessizlikte 'belirsiz' der)",
+            "30 dakika — az veri"
+        )
+        val current = Prefs.heartbeatMin(this)
+        val checked = values.indexOfFirst { it >= current }.let { if (it < 0) 2 else it }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Canlılık aralığı")
+            .setMessage("Nöbet sürerken araç bu aralıkta “Nöbet aktif” mesajı ve konum gönderir. Panelde son sinyal zamanı buna göre güncellenir.")
+            .setSingleChoiceItems(labels, checked) { dialog, which ->
+                Prefs.setHeartbeatMin(this, values[which])
+                dialog.dismiss()
+                // Nöbet sürüyorsa bekçi alarmını yeni aralıkla yeniden planla.
+                if (GuardService.isRunning && Prefs.guardEnabled(this)) {
+                    try {
+                        startService(
+                            Intent(this, GuardService::class.java).setAction(GuardService.ACTION_WATCHDOG)
+                        )
+                    } catch (_: Throwable) {
+                    }
+                }
                 refreshUi()
             }
             .setNegativeButton("Vazgeç", null)
@@ -706,6 +777,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnProximity.text = "Yakınlık: %${Prefs.proximityPercent(this)}"
         binding.switchClip.isChecked = Prefs.clipEnabled(this)
         binding.switchAlarm.isChecked = Prefs.alarmEnabled(this)
+        binding.switchLocation.isChecked = Prefs.locationEnabled(this)
+        binding.btnHeartbeat.text = "Canlılık: ${Prefs.heartbeatMin(this)} dk"
         binding.switchAuto.isChecked = autoGuard
         binding.btnAutoDelay.text = "Gecikme: ${Prefs.autoDelaySec(this)} sn"
         val camIds = Prefs.cameraIds(this)

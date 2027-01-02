@@ -265,7 +265,7 @@
     var cls = '', title = 'Durum bilinmiyor', sub = 'Araçta nöbet başlayınca burada görünür.';
     var now = Math.floor(Date.now() / 1000);
     var liveNote = state.connected
-      ? 'Bağlantı canlı; araç kalp atışını ~30 dk’da bir gönderir.'
+      ? 'Bağlantı canlı; araç canlılık sinyalini ~15 dk’da bir gönderir.'
       : 'Bağlantı şu an canlı değil (yeniden deneniyor).';
     if (state.active) {
       var age = now - state.lastActiveTime;
@@ -288,6 +288,24 @@
     els.statusDot.className = 'dot ' + cls;
     els.statusTitle.textContent = title;
     els.statusSub.textContent = sub;
+  }
+
+  /** Mesajdaki http(s) bağlantılarını (ör. konum haritası) tıklanabilir bağlantıya çevirir. */
+  function linkify(el, text) {
+    var re = /https?:\/\/[^\s<]+/g;
+    var last = 0;
+    var m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));
+      var a = document.createElement('a');
+      a.href = m[0];
+      a.textContent = m[0];
+      a.target = '_blank';
+      a.rel = 'noopener';
+      el.appendChild(a);
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) el.appendChild(document.createTextNode(text.slice(last)));
   }
 
   function renderAlerts() {
@@ -330,7 +348,7 @@
       t.textContent = a.title;
       var msg = document.createElement('div');
       msg.className = 'msg';
-      msg.textContent = a.message;
+      linkify(msg, a.message || '');
       var time = document.createElement('div');
       time.className = 'time';
       time.textContent = clock(a.time) + ' • ' + rel(a.time);

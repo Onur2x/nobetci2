@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -71,7 +72,7 @@ class GuardService : Service(), LifecycleOwner {
         const val NOTIF_ID = 1001
         const val ALERT_NOTIF_ID = 1002
         private const val WATCHDOG_REQUEST = 2003
-        private const val WATCHDOG_INTERVAL_MS = 15 * 60 * 1000L
+        private const val WATCHDOG_MAX_INTERVAL_MS = 15 * 60 * 1000L
         private const val ALARM_SECONDS = 20
         private const val COOLDOWN_MS = 30_000L
         private const val CAMERA_DWELL_MS = 2_000L
@@ -82,7 +83,6 @@ class GuardService : Service(), LifecycleOwner {
         private const val POST_SECONDS = 30
         private const val CLIP_JPEG_QUALITY = 55
         private const val ALERT_JPEG_QUALITY = 78
-        private const val HEARTBEAT_INTERVAL_MS = 30 * 60 * 1000L
 
         @Volatile
         var isRunning: Boolean = false
@@ -205,7 +205,7 @@ class GuardService : Service(), LifecycleOwner {
                 return START_STICKY
             }
             ACTION_WATCHDOG -> {
-                // AlarmManager her 15 dakikada bir ses verir; nöbet kapalıysa bekleme moduna dön ya da dur.
+                // AlarmManager'in tekil (exact/Doze dostu) alarmı; nöbet kapalıysa bekleme moduna dön ya da dur.
                 if (!Prefs.guardEnabled(this)) {
                     if (Prefs.autoGuard(this)) {
                         enterStandby()
@@ -214,15 +214,20 @@ class GuardService : Service(), LifecycleOwner {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                // Bir sonraki bekçi turunu şimdiden planla (alarm tek atımlık).
+                scheduleWatchdog()
                 if (!cameraBound && !transitioning && Prefs.motionEnabled(this)) startCamera()
-                // Kalp atışı: 30 dakikada bir "Nöbet aktif" (telefon paneli nöbetin sürdüğünü görsün).
+                // Canlılık: kullanıcının seçtiği aralıkta (varsayılan 15 dk) "Nöbet aktif" + konum.
                 val nowElapsed = SystemClock.elapsedRealtime()
+                val hbMs = Prefs.heartbeatMin(this) * 60_000L
                 if (lastHeartbeatAt == 0L) {
                     lastHeartbeatAt = nowElapsed
-                } else if (nowElapsed - lastHeartbeatAt >= HEARTBEAT_INTERVAL_MS) {
+                } else if (nowElapsed - lastHeartbeatAt >= hbMs) {
                     lastHeartbeatAt = nowElapsed
                     sendStatus("Nobetci: Nobet aktif", "Nobet aktif; kamera ve algilama calisiyor.")
                 }
+                // Ağ kopukken kuyruğa alınan uyarıları gönder.
+                flushOutbox()
                 return START_STICKY
             }
             ACTION_RELOAD_CAMERA -> {
@@ -293,6 +298,19 @@ class GuardService : Service(), LifecycleOwner {
     private fun beginActive() {
         if (wakeLock?.isHeld != true) acquireWakeLock()
         scheduleWatchdog()
+        flushOutbox()
+    }
+
+    /** Ağ gelince bekleyen ntfy mesajlarını gönder (sonuç olay günlüğüne yazılır). */
+    private fun flushOutbox() {
+        if (Outbox.count(this) == 0) return
+        scope.launch {
+            val n = Outbox.flush(this@GuardService)
+            if (n > 0) {
+                Prefs.addEvent(this@GuardService, "Bekleyen $n ntfy mesajı gönderildi")
+                broadcastEvent()
+            }
+        }
     }
 
     /** Otomatik nöbet açıkken servisi kapatmadan bekleme moduna alır (kamera, alarm, uyanıklık kapalı). */
@@ -327,26 +345,40 @@ class GuardService : Service(), LifecycleOwner {
         wakeLock = null
     }
 
+    /** Bekçi aralığı: canlılık aralığı 15 dakikadan kısaysa o sıklıkta, değilse 15 dakikada bir. */
+    private fun watchdogIntervalMs(): Long {
+        val hbMin = Prefs.heartbeatMin(this).coerceIn(5, 30)
+        return minOf(hbMin, 15) * 60_000L
+    }
+
     /**
-     * Bekçi alarmı: nöbet sürerken 15 dakikada bir AlarmManager servise ses verir; servis
-     * öldürülmüşse yeniden başlar, kamera kopmuşsa yeniden bağlanır. Nöbet durunca iptal edilir.
+     * Bekçi alarmı (tek atımlık): nöbet sürerken AlarmManager servise ses verir; servis
+     * öldürülmüşse yeniden başlar, kamera kopmuşsa yeniden bağlanır, canlılık/konum gönderir,
+     * kuyruğu boşaltır. Uyku (Doze) sırasında da çalışsın diye exact + allow-while-idle kullanılır;
+     * exact izin yoksa allow-while-idle'a düşer. Her turda kendini yeniden planlar.
      */
     private fun scheduleWatchdog() {
+        val am = getSystemService(AlarmManager::class.java) ?: return
+        val pending = PendingIntent.getService(
+            this, WATCHDOG_REQUEST,
+            Intent(this, GuardService::class.java).setAction(ACTION_WATCHDOG),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val triggerAt = SystemClock.elapsedRealtime() + watchdogIntervalMs()
         try {
-            val am = getSystemService(AlarmManager::class.java) ?: return
-            val pending = PendingIntent.getService(
-                this, WATCHDOG_REQUEST,
-                Intent(this, GuardService::class.java).setAction(ACTION_WATCHDOG),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            am.setInexactRepeating(
-                AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                SystemClock.elapsedRealtime() + WATCHDOG_INTERVAL_MS,
-                WATCHDOG_INTERVAL_MS,
-                pending
-            )
+            val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+            if (canExact) {
+                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending)
+            }
         } catch (t: Throwable) {
-            Log.w(TAG, "Bekçi alarmı kurulamadı", t)
+            Log.w(TAG, "Bekçi alarmı exact kurulamadı, allow-while-idle deneniyor", t)
+            try {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pending)
+            } catch (t2: Throwable) {
+                Log.w(TAG, "Bekçi alarmı kurulamadı", t2)
+            }
         }
     }
 
@@ -944,12 +976,15 @@ class GuardService : Service(), LifecycleOwner {
             val savedJpeg = if (jpeg != null) Storage.saveJpeg(this@GuardService, jpeg, fileBase) else null
             val savedMosaic = if (mosaic != null) Storage.saveJpeg(this@GuardService, mosaic, "mozaik") else null
             val topic = Prefs.topic(this@GuardService)
+            // Konum (izin + ayar varsa): uyarı mesajına ve kuyruğa eklenir.
+            val locLine = LocationHelper.forMessage(this@GuardService)
 
             val summary = buildString {
                 append("$kind algılandı")
                 if (savedJpeg != null) append("; fotoğraf: $savedJpeg") else append("; fotoğraf kaydedilemedi")
                 if (savedMosaic != null) append("; 360 mozaik: $savedMosaic")
                 if (clipOn) append("; klip kaydediliyor (ön ${PRE_SECONDS}sn + sonra ${POST_SECONDS}sn)")
+                if (locLine != null) append("; ").append(locLine)
             }
             Prefs.addEvent(this@GuardService, summary)
             broadcastEvent()
@@ -957,11 +992,16 @@ class GuardService : Service(), LifecycleOwner {
 
             val attachment = mosaic ?: jpeg
             val attachmentName = if (mosaic != null) "mozaik.jpg" else "$fileBase.jpg"
+            // Fotoğraflı ntfy gönderimi başlıkla gider: başlıklar ASCII olmalı (LocationHelper çıktısı ASCII).
+            val imageMessage = buildString {
+                append("$detail Fotograf ekte; kayit aractaki SD kartta.")
+                if (locLine != null) append(' ').append(locLine)
+            }
             val result = if (attachment != null) {
                 NtfyClient.sendImage(
                     topic = topic,
                     title = ntfyTitle,
-                    message = "$detail Fotograf ekte; kayit aractaki SD kartta.",
+                    message = imageMessage,
                     jpeg = attachment,
                     filename = attachmentName
                 )
@@ -973,7 +1013,28 @@ class GuardService : Service(), LifecycleOwner {
                 )
             }
             if (result.isFailure) {
-                Prefs.addEvent(this@GuardService, "ntfy gönderilemedi: ${result.exceptionOrNull()?.message ?: "bilinmeyen hata"}")
+                // Ağ kopuk olabilir: mesajı (fotoğrafla birlikte) kuyruğa al, sonraki turda gönder.
+                val queued = if (attachment != null) {
+                    Outbox.enqueueImage(
+                        context = this@GuardService,
+                        topic = topic,
+                        title = ntfyTitle,
+                        message = imageMessage,
+                        jpeg = attachment,
+                        filename = attachmentName
+                    )
+                } else {
+                    Outbox.enqueueText(
+                        context = this@GuardService,
+                        topic = topic,
+                        title = title,
+                        message = summary
+                    )
+                }
+                Prefs.addEvent(
+                    this@GuardService,
+                    "ntfy gönderilemedi${if (queued) "; kuyruğa alındı" else ""}: ${result.exceptionOrNull()?.message ?: "bilinmeyen hata"}"
+                )
                 broadcastEvent()
             }
             updateNotification(activeNotificationText())
@@ -999,15 +1060,21 @@ class GuardService : Service(), LifecycleOwner {
     private fun sendStatus(title: String, message: String) {
         val topic = Prefs.topic(this)
         scope.launch {
+            val locLine = LocationHelper.forMessage(this@GuardService)
+            val full = if (locLine != null) "$message $locLine" else message
             val result = NtfyClient.sendText(
                 topic = topic,
                 title = title,
-                message = message,
+                message = full,
                 priority = 2,
                 tags = listOf("shield")
             )
             if (result.isFailure) {
-                Prefs.addEvent(this@GuardService, "ntfy durum gönderilemedi: ${result.exceptionOrNull()?.message ?: "bilinmeyen hata"}")
+                val queued = Outbox.enqueueText(this@GuardService, topic, title, full, priority = 2, tags = listOf("shield"))
+                Prefs.addEvent(
+                    this@GuardService,
+                    "ntfy durum gönderilemedi${if (queued) "; kuyruğa alındı" else ""}: ${result.exceptionOrNull()?.message ?: "bilinmeyen hata"}"
+                )
                 broadcastEvent()
             }
         }

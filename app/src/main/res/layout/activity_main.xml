@@ -316,6 +316,14 @@
                     android:text="Yerel alarm çal (20 sn ses + titreşim)"
                     android:textColor="@color/text" />
 
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchLocation"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Uyarı ve canlılık mesajına konum ekle"
+                    android:textColor="@color/text" />
+
                 <TextView
                     style="@style/Widget.Nobetci.Body"
                     android:layout_width="match_parent"
@@ -348,6 +356,15 @@
                         android:text="Kamera: Otomatik"
                         app:cornerRadius="14dp" />
                 </LinearLayout>
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnHeartbeat"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Canlılık: 15 dk"
+                    app:cornerRadius="14dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -553,7 +570,7 @@
                         style="@style/Widget.Nobetci.Body"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="v0.8.0" />
+                        android:text="v0.9.0" />
                 </LinearLayout>
 
                 <TextView

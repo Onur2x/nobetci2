@@ -22,6 +22,8 @@ object Prefs {
     private const val KEY_ALARM_ENABLED = "alarm_enabled"
     private const val KEY_GUARD_SOURCE = "guard_source"
     private const val KEY_STORAGE_TREE = "storage_tree_uri"
+    private const val KEY_LOCATION_ENABLED = "location_enabled"
+    private const val KEY_HEARTBEAT_MIN = "heartbeat_min"
     const val SOURCE_MANUAL = "manual"
     const val SOURCE_AUTO = "auto"
     private const val KEY_EVENTS = "events"
@@ -125,6 +127,18 @@ object Prefs {
     fun guardSource(context: Context): String = p(context).getString(KEY_GUARD_SOURCE, "") ?: ""
     fun setGuardSource(context: Context, value: String) {
         p(context).edit().putString(KEY_GUARD_SOURCE, value).apply()
+    }
+
+    /** Uyarı ve canlılık mesajlarına araç konumu eklenir (izin verilmişse). */
+    fun locationEnabled(context: Context): Boolean = p(context).getBoolean(KEY_LOCATION_ENABLED, true)
+    fun setLocationEnabled(context: Context, value: Boolean) {
+        p(context).edit().putBoolean(KEY_LOCATION_ENABLED, value).apply()
+    }
+
+    /** Nöbet sürerken "Nöbet aktif" canlılık mesajının aralığı (dakika). */
+    fun heartbeatMin(context: Context): Int = p(context).getInt(KEY_HEARTBEAT_MIN, 15).coerceIn(5, 30)
+    fun setHeartbeatMin(context: Context, value: Int) {
+        p(context).edit().putInt(KEY_HEARTBEAT_MIN, value.coerceIn(5, 30)).apply()
     }
 
     fun storageTreeUri(context: Context): String? = p(context).getString(KEY_STORAGE_TREE, null)
