@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -95,6 +96,7 @@ class GuardService : Service(), LifecycleOwner {
     override val lifecycle: Lifecycle get() = lifecycleRegistry
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private val cameraExecutor = Executors.newSingleThreadExecutor()
     private val clipExecutor = Executors.newSingleThreadExecutor()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -231,6 +233,8 @@ class GuardService : Service(), LifecycleOwner {
                 // Panel köprüsü döngüsü bir sebeple durmuşsa yeniden başlat (çalışıyorsa etkisiz).
                 try {
                     PanelLink.start(this, Prefs.topic(this))
+                    // Köprü artan beklemedeyse uyandır: bekçi turu (5-15 dk) bağlantıyı tazeler.
+                    PanelLink.nudge()
                 } catch (_: Throwable) {
                 }
                 return START_STICKY
@@ -340,6 +344,21 @@ class GuardService : Service(), LifecycleOwner {
         } catch (t: Throwable) {
             Log.w(TAG, "WakeLock alınamadı", t)
         }
+        // Wi-Fi bağlıysa radyonun uykuya geçmesini engelle (Electro'nun WifiLock yöntemi);
+        // LTE'de etkisizdir, WifiManager sessizce yok sayar. İzin yoksa/nasılsa çökmez.
+        try {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            if (wm != null) {
+                @Suppress("DEPRECATION")
+                val mode = WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                wifiLock = wm.createWifiLock(mode, "nobetci:guard").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "WifiLock alınamadı", t)
+        }
     }
 
     private fun releaseWakeLock() {
@@ -348,6 +367,11 @@ class GuardService : Service(), LifecycleOwner {
         } catch (_: Throwable) {
         }
         wakeLock = null
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: Throwable) {
+        }
+        wifiLock = null
     }
 
     /** Bekçi aralığı: canlılık aralığı 15 dakikadan kısaysa o sıklıkta, değilse 15 dakikada bir. */

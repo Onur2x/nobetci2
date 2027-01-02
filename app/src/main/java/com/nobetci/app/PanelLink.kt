@@ -2,11 +2,14 @@ package com.nobetci.app
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -67,7 +70,12 @@ object PanelLink {
     @Volatile
     private var lastState: String = ""
 
+    @Volatile
     private var attempt = 0
+    /** Ağ geri geldiğinde / bekçi turunda bekleme süresini kesmek için (birleştirilmiş uyandırma). */
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    @Volatile
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val eventLock = Any()
     private var lastEventText: String = ""
@@ -78,11 +86,24 @@ object PanelLink {
     @Synchronized
     fun start(context: Context, topic: String) {
         if (topic.isBlank()) return
-        appContext = context.applicationContext
+        val app = context.applicationContext
+        appContext = app
         if (desiredTopic == topic && loopJob?.isActive == true) return
         desiredTopic = topic
         loopJob?.cancel()
+        attempt = 0
+        drainWake()
+        ensureNetworkCallback(app)
         loopJob = scope.launch { runLoop(topic) }  // CoroutineScope alıcısı: isActive için
+    }
+
+    /** Ağ değiştiğinde ya da bekçi turunda çağrılır: artan bekleme süresini kes, hemen yeniden dene. */
+    fun nudge() {
+        if (desiredTopic.isBlank()) return
+        val c = client
+        if (c != null && readyClient === c && connected && subscribed) return
+        attempt = 0
+        wake.trySend(Unit)
     }
 
     @Synchronized
@@ -90,6 +111,8 @@ object PanelLink {
         desiredTopic = ""
         loopJob?.cancel()
         loopJob = null
+        unregisterNetworkCallback()
+        drainWake()
         closeCurrent()
         connected = false
         subscribed = false
@@ -130,8 +153,44 @@ object PanelLink {
             if (desiredTopic != topic) break
             // logEvent aynı metni 5 dakikada bir yazar; hata tekrarında olay listesi dolmaz.
             logEvent("Panel köprüsü kurulamadı (${scheme(uri)}): $err")
-            delay(backoff)
+            // Bekleme sırasında ağ gelirse (LTE geri geldi / Wi-Fi bağlandı) veya nudge gelirse
+            // süre dolmasını beklemeden hemen dene.
+            withTimeoutOrNull(backoff) { wake.receive() }
             backoff = (backoff * 2).coerceAtMost(MAX_BACKOFF_MS)
+        }
+    }
+
+    private fun drainWake() {
+        while (wake.tryReceive().isSuccess) {
+            // eski uyandırma sinyallerini temizle
+        }
+    }
+
+    /**
+     * Varsayılan ağın geri gelmesini izler (araç LTE'si kapsama dışına çıkıp döndüğünde
+     * ya da Wi-Fi'ye geçildiğinde 60 sn'lik beklemeyi beklemeden bağlanmayı dener).
+     */
+    private fun ensureNetworkCallback(app: Context) {
+        if (networkCallback != null) return
+        try {
+            val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    nudge()
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        try {
+            appContext?.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb)
+        } catch (_: Throwable) {
         }
     }
 
