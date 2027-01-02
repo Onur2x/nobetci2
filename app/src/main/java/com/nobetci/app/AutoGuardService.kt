@@ -53,6 +53,7 @@ class AutoGuardService : Service() {
         super.onCreate()
         isRunning = true
         App.createChannels(this)
+        KeepAlive.scheduleRestarter(this)
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -99,6 +100,10 @@ class AutoGuardService : Service() {
         pendingStart = null
         try {
             unregisterReceiver(screenReceiver)
+        } catch (_: Throwable) {
+        }
+        try {
+            KeepAlive.onServiceDestroyed(this, false, Prefs.autoGuard(this))
         } catch (_: Throwable) {
         }
         super.onDestroy()

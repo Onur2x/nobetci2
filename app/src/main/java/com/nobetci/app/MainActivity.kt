@@ -251,8 +251,10 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "Otomatik nöbet başlatılamadı: ${t.message}", Toast.LENGTH_LONG).show()
                     binding.switchAuto.isChecked = false
                 }
+                KeepAlive.scheduleRestarter(this)
             } else {
                 stopService(Intent(this, AutoGuardService::class.java))
+                if (!Prefs.guardEnabled(this)) KeepAlive.cancelRestarter(this)
                 // Elle başlatılmış nöbet sürüyorsa dokunma; otomatik/beklemedeki nöbet servisini durdur.
                 if (Prefs.guardSource(this) != Prefs.SOURCE_MANUAL && GuardService.isRunning) {
                     Prefs.setGuardEnabled(this, false)

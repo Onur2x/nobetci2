@@ -14,6 +14,10 @@ import androidx.core.content.ContextCompat
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         try {
+            // Kalıcı iş cihaz yeniden başlayınca da geri gelir; yine de bayraklar açıksa yeniden kur.
+            if (Prefs.autoGuard(context) || Prefs.guardEnabled(context)) {
+                KeepAlive.scheduleRestarter(context)
+            }
             if (Prefs.autoGuard(context)) {
                 val auto = Intent(context, AutoGuardService::class.java).setAction(AutoGuardService.ACTION_START)
                 ContextCompat.startForegroundService(context, auto)

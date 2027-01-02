@@ -55,6 +55,18 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Kalıcı yeniden başlatma işi (Electro RestarterJobService mantığı; ayrıcalık gerektirmez) -->
+        <service
+            android:name=".RestarterJobService"
+            android:enabled="true"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name=".RestartReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.updates"

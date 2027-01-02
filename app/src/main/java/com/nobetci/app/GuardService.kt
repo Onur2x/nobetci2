@@ -139,6 +139,49 @@ class GuardService : Service(), LifecycleOwner {
         }
     }
 
+    /**
+     * Saatlik iç bakım (Electro'nun 1 saatlik Handler turu): süreç ayaktayken `AlarmManager`
+     * turunu beklemeden panel köprüsünü/ağ izlemeyi tazeler, kuyruğu boşaltır, kamera
+     * kopmuşsa yeniden bağlar. 12 saatte bir de kalıcılık katmanını yeniden kurar ve
+     * olay günlüğüne tek satır "bakım" yazar.
+     */
+    private val maintenanceTicker = object : Runnable {
+        override fun run() {
+            try {
+                if (!Prefs.guardEnabled(this@GuardService)) {
+                    mainHandler.postDelayed(this, 60 * 60 * 1000L)
+                    return
+                }
+                try {
+                    NetWatch.start(this@GuardService)
+                } catch (_: Throwable) {
+                }
+                try {
+                    PanelLink.start(this@GuardService, Prefs.topic(this@GuardService))
+                    PanelLink.nudge()
+                } catch (_: Throwable) {
+                }
+                flushOutbox()
+                if (!cameraBound && !transitioning && Prefs.motionEnabled(this@GuardService)) {
+                    startCamera()
+                }
+                if (wakeLock?.isHeld != true) acquireWakeLock()
+                KeepAlive.scheduleRestarter(this@GuardService)
+                scheduleWatchdog()
+                maintenanceHours++
+                if (maintenanceHours >= 12) {
+                    maintenanceHours = 0
+                    Prefs.addEvent(this@GuardService, "12 saatlik bakım: nöbet sürüyor (kalıcılık yenilendi)")
+                    broadcastEvent()
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Bakım turu hatası", t)
+            }
+            mainHandler.postDelayed(this, 60 * 60 * 1000L)
+        }
+    }
+    private var maintenanceHours = 0
+
     // BYD AVM (bmmcamera.jar) yolu: CameraX kamerayı görmüyorsa ya da kullanıcı "avm:N" seçtiyse.
     @Volatile
     private var avmRunning = false
@@ -179,6 +222,9 @@ class GuardService : Service(), LifecycleOwner {
         }
         mainHandler.removeCallbacks(aliveTicker)
         mainHandler.postDelayed(aliveTicker, 60_000L)
+        mainHandler.removeCallbacks(maintenanceTicker)
+        mainHandler.postDelayed(maintenanceTicker, 60 * 60 * 1000L)
+        KeepAlive.scheduleRestarter(this)
         try {
             NetWatch.start(this)
         } catch (_: Throwable) {
@@ -313,6 +359,12 @@ class GuardService : Service(), LifecycleOwner {
         isRunning = false
         try {
             mainHandler.removeCallbacks(aliveTicker)
+            mainHandler.removeCallbacks(maintenanceTicker)
+        } catch (_: Throwable) {
+        }
+        try {
+            // Servis öldürüldüyse/çöktüyse bayraklar açıkken hızlı alarm + kalıcı işle geri getir.
+            KeepAlive.onServiceDestroyed(this, Prefs.guardEnabled(this), Prefs.autoGuard(this))
         } catch (_: Throwable) {
         }
         try {
@@ -342,6 +394,7 @@ class GuardService : Service(), LifecycleOwner {
     private fun beginActive() {
         if (wakeLock?.isHeld != true) acquireWakeLock()
         scheduleWatchdog()
+        KeepAlive.scheduleRestarter(this)
         flushOutbox()
     }
 
